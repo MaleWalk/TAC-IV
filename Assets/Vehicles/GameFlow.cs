@@ -16,6 +16,33 @@ public class GameFlow : MonoBehaviour
     public GameObject[] world;                   // switched on when loading is done, terrain first
     public Texture2D[] pictures;
 
+    // Where to start on the Taiwan map
+    public static readonly (string name, float x, float z)[] Cities =
+    {
+        ("Taipei", 319060f, 418695f),
+        ("Taoyuan", 292529f, 414257f),
+        ("Hsinchu", 258970f, 393501f),
+        ("Taichung", 226356f, 322242f),
+        ("Chiayi", 206218f, 246687f),
+        ("Tainan", 180640f, 192762f),
+        ("Kaohsiung", 190211f, 150588f),
+        ("Kenting", 241279f, 76736f),
+        ("Hualien", 323862f, 301753f),
+        ("Taitung", 277199f, 166416f),
+        ("Yilan", 338302f, 388216f),
+        ("Sun Moon Lake", 252978f, 289219f),
+        ("Hehuan Mountain", 289788f, 319366f),
+        ("Penghu", 117181f, 256933f)
+    };
+    static int map = -1, city;                   // map: 0 = made-up world, 1 = Taiwan. Kept when the scene is loaded again.
+    static bool playNow;
+    public static int Map
+    {
+        get { if (map < 0) map = PlayerPrefs.GetInt("Map", 1); return TaiwanMap.Exists ? map : 0; }
+        set { map = value; PlayerPrefs.SetInt("Map", value); }
+    }
+    public static int City { get => city; set => city = (value % Cities.Length + Cities.Length) % Cities.Length; }
+
     public static GameFlow Instance { get; private set; }
     public static bool Covering => Instance && Instance.Now != State.Playing;
     public State Now { get; private set; } = State.Menu;
@@ -57,6 +84,7 @@ public class GameFlow : MonoBehaviour
         picture = UnityEngine.Random.Range(0, Mathf.Max(1, pictures.Length));
         pictureSince = -2f;
         ShowMenu();
+        if (playNow) { playNow = false; Play(); }
     }
 
     void OnDestroy()
@@ -78,9 +106,23 @@ public class GameFlow : MonoBehaviour
     public void Play()
     {
         if (Now == State.Loading) return;
-        if (WorldReady) { BackToGame(); return; }
+        if (WorldReady && loadedMap != Map)
+        {
+            // The other map: start again from the beginning
+            playNow = true;
+            Time.timeScale = 1f;
+            UnityEngine.SceneManagement.SceneManager.LoadScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
+            return;
+        }
+        if (WorldReady) { UseCity(); BackToGame(); return; }
         Now = State.Loading;
         StartCoroutine(LoadWorld());
+    }
+
+    int loadedMap;
+    void UseCity()
+    {
+        if (loadedMap == 1) VehicleSelect.Instance.StartAt(Cities[City].x, Cities[City].z);
     }
 
     void BackToGame()
@@ -105,6 +147,9 @@ public class GameFlow : MonoBehaviour
         WorldLoader.Say(0f, "Starting");
         yield return null;
         yield return null;
+        loadedMap = Map;
+        terrain.settings.map = Map;
+        if (Map == 1) terrain.startPosition = new Vector2(Cities[City].x, Cities[City].z);
         loader = new WorldLoader(terrain.Prepare());
         for (bool more = true; more;)
         {
@@ -188,8 +233,10 @@ public class GameFlow : MonoBehaviour
         items.Clear();
         if (page == Page.Main)
         {
-            if (WorldReady && VehicleSelect.Instance.CanResume) items.Add(("Continue", () => { Now = State.Playing; VehicleSelect.Instance.Resume(); }));
-            items.Add((WorldReady ? "Choose vehicle" : "Play", Play));
+            if (WorldReady && loadedMap == Map && VehicleSelect.Instance.CanResume) items.Add(("Continue", () => { Now = State.Playing; VehicleSelect.Instance.Resume(); }));
+            items.Add((WorldReady && loadedMap == Map ? "Choose vehicle" : "Play", Play));
+            if (TaiwanMap.Exists) items.Add((Map == 1 ? "Map:  Taiwan" : "Map:  Made-up world", () => Map = 1 - Map));
+            if (Map == 1) items.Add(("Start in:  " + Cities[City].name, () => { City++; if (WorldReady && loadedMap == 1) UseCity(); }));
             items.Add(("Controls", () => Open(Page.Controls)));
             items.Add(("Settings", () => Open(Page.Settings)));
             items.Add(("Quit", Quit));
@@ -283,7 +330,7 @@ public class GameFlow : MonoBehaviour
     void Menu(float w)
     {
         GUI.DrawTexture(new Rect(0, 0, 900, 900), shade);
-        GUI.Label(new Rect(90, 110, 900, 90), "TEST TERRAIN", title);
+        GUI.Label(new Rect(90, 110, 900, 90), "TAC-IV", title);
         GUI.color = new Color(1f, 0.72f, 0.3f);
         GUI.Label(new Rect(94, 195, 600, 40), "Combat simulator", sub);
         GUI.color = Color.white;
@@ -295,14 +342,14 @@ public class GameFlow : MonoBehaviour
         bool moved = Mouse.current != null && Mouse.current.delta.ReadValue() != Vector2.zero;
         for (int i = 0; i < items.Count; i++, y += 66f)
         {
-            var r = new Rect(90, y, 400, 56);
+            var r = new Rect(90, y, 480, 56);
             if (moved && r.Contains(Event.current.mousePosition)) picked = i;
             bool on = i == picked;
             if (on) { Fill(r, new Color(1f, 0.68f, 0.22f, 0.22f)); Fill(new Rect(90, y, 5, 56), new Color(1f, 0.68f, 0.22f)); }
             if (GUI.Button(r, items[i].text, on ? itemOn : item)) click = items[i].act;
         }
         GUI.color = new Color(1, 1, 1, 0.7f);
-        GUI.Label(new Rect(94, 855, 700, 30), "Mouse, or arrow keys and Enter", small);
+        GUI.Label(new Rect(94, 855, 1200, 30), "Mouse, or arrow keys and Enter" + (Map == 1 ? "        Taiwan map: © OpenStreetMap contributors, Copernicus DEM © DLR/Airbus, ESA WorldCover 2021" : ""), small);
         GUI.color = Color.white;
         click?.Invoke();
     }
@@ -329,6 +376,7 @@ public class GameFlow : MonoBehaviour
         GameSettings.MouseSpeed = Slider(ref y, "Mouse speed", GameSettings.MouseSpeed, 0.2f, 3f, $"{GameSettings.MouseSpeed * 100f:0}%");
         GameSettings.Invert = Switch(ref y, "Swap mouse up and down", GameSettings.Invert);
         GameSettings.VSync = Switch(ref y, "Match screen refresh (smoother)", GameSettings.VSync);
+        GameSettings.Bounce = Switch(ref y, "Realtime bounced light (global illumination)", GameSettings.Bounce);
         bool full = Screen.fullScreen, now = Switch(ref y, "Full screen (not in the Unity editor)", full);
         if (now != full) Screen.fullScreen = now;
         GameSettings.Apply();

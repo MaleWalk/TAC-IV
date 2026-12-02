@@ -72,6 +72,7 @@ Shader "Custom/CDLODTerrain"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _REALTIME_GI
 
             struct Lit
             {
@@ -119,6 +120,8 @@ Shader "Custom/CDLODTerrain"
                 float forest = ForestFrom(i.climate.w + (mid > 0 ? DetailNoise(p, 32) * 0.05 * mid : 0), cl, y) * (1 - smoothstep(0.22, 0.34, steep));
                 float3 c = GroundColor(cl);
                 c = lerp(c, CanopyColor(cl), forest * lerp(0.95, 0.65, near));
+                float built = BuiltUp(p + _TerrainOrigin.xy) * (1 - forest);
+                c = lerp(c, SRGB(0.50, 0.49, 0.46) * (1 + grain * 0.15), smoothstep(0.35, 0.75, built + grain * 0.12) * 0.75);
 
                 float3 rock = lerp(SRGB(0.47, 0.45, 0.43), SRGB(0.62, 0.48, 0.36), smoothstep(0.55, 0.75, cl.x) * (1 - smoothstep(0.3, 0.5, cl.y)));
                 rock *= 1 + 0.06 * sin(y * 0.025 + i.slow.w + grain * 2) * mid;               // rock layers
@@ -129,7 +132,7 @@ Shader "Custom/CDLODTerrain"
                 c = lerp(c, SRGB(0.70, 0.74, 0.79), snow);
 
                 // Beach and sea bed
-                c = lerp(SRGB(0.76, 0.69, 0.54), c, smoothstep(2, 7, y - _SeaLevel + grain * 2));
+                c = lerp(SRGB(0.76, 0.69, 0.54), c, smoothstep(_Beach.x, _Beach.y, y - _SeaLevel + grain * _Beach.x));
                 c *= lerp(0.55, 1, smoothstep(-1.0, 0.8, y - _SeaLevel));   // wet sand
                 c *= 1 + grain * 0.22;
 
@@ -145,14 +148,14 @@ Shader "Custom/CDLODTerrain"
                 float facing = saturate(dot(n, _SunDirection.xyz));
                 float shade = i.slow.x;
                 [branch] if (facing > 0 && shade > 0) shade *= dist < 1230 ? NearShadow(i.positionWS) : 1; else shade = 0;
-                float3 ambient = Ambient(n);
+                float3 ambient = AmbientAt(n, i.positionCS.xy);
                 #ifdef _SCREEN_SPACE_OCCLUSION
                 AmbientOcclusionFactor ao = GetScreenSpaceAmbientOcclusion(GetNormalizedScreenSpaceUV(i.positionCS));
                 ambient *= ao.indirectAmbientOcclusion; shade *= ao.directAmbientOcclusion;
                 #endif
                 // Under far trees the ground is darker; near trees cast real shadows
                 ambient *= 1 - 0.35 * forest;
-                float3 bounce = _SunColor.rgb * _SunDirection.y * c * 0.12;                   // light from the ground around
+                float3 bounce = _SunColor.rgb * _SunDirection.y * c * (0.12 * BOUNCE_GUESS);                   // light from the ground around
                 float3 lit = c * (sun * facing * shade + ambient + bounce);
 
                 // Shine on wet ground and snow
@@ -173,7 +176,14 @@ Shader "Custom/CDLODTerrain"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            half4 Frag(Varyings i) : SV_Target { return i.positionCS.z; }
+            #pragma multi_compile_fragment _ _TUNNELS
+            half4 Frag(Varyings i) : SV_Target
+            {
+                #ifdef _TUNNELS
+                if (TunnelCut(i.positionWS)) discard;
+                #endif
+                return i.positionCS.z;
+            }
             ENDHLSL
         }
 
@@ -184,7 +194,14 @@ Shader "Custom/CDLODTerrain"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            half4 Frag(Varyings i) : SV_Target { return half4(TerrainNormal(i.positionWS.xz, i.lod), 0); }
+            #pragma multi_compile_fragment _ _TUNNELS
+            half4 Frag(Varyings i) : SV_Target
+            {
+                #ifdef _TUNNELS
+                if (TunnelCut(i.positionWS)) discard;
+                #endif
+                return half4(TerrainNormal(i.positionWS.xz, i.lod), 0);
+            }
             ENDHLSL
         }
     }

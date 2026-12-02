@@ -244,6 +244,7 @@ public static class TownBuilder
     public static IEnumerator Build(TerrainGenSettings s, bool enabled, float2 start)
     {
         Towns.Clear();
+        if (s.map == 1) { if (enabled && Application.isPlaying) yield return TaiwanMap.BuildTowns(); yield break; }
         DroppedRoads = RoadCount = 0;
         if (!enabled || Application.isEditor && !Application.isPlaying) yield break;
         var clock = System.Diagnostics.Stopwatch.StartNew();

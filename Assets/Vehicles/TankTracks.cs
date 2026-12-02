@@ -51,9 +51,10 @@ public class TankTracks : MonoBehaviour
         return g.transform;
     }
 
-    void LateUpdate()
+    void LateUpdate() => Pose(Time.deltaTime);
+
+    public void Pose(float dt)
     {
-        float dt = Time.deltaTime;
         for (int s = 0; s < 2; s++)
         {
             float side = s == 0 ? -x : x;

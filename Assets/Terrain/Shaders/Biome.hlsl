@@ -12,6 +12,9 @@ float3 SampleClimate(float2 map, float h)
     return c;
 }
 
+// Share of the land that is built up
+float BuiltUp(float2 map) { return 1 - SAMPLE_TEXTURE2D_LOD(_ClimateMap, sampler_ClimateMap, map / 524288.0, 0).a; }
+
 // Matches TerrainGen.Forest
 float ForestFrom(float edge, float3 climate, float h)
 {

@@ -121,6 +121,17 @@ public class Car : Vehicle
     }
 
     // For drawing tracks: how far a wheel hangs down, and how fast a track runs.
+    public override void BuildForPicture()
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            squash[i] = springTravel * 0.4f;
+            if (wheels[i]) wheels[i].localPosition = Hub(i) + Vector3.down * (springTravel * 0.6f);
+        }
+        var t = GetComponent<TankTracks>();
+        if (t) t.Pose(0f);
+    }
+
     public float Hang(int i) => springTravel - Mathf.Min(squash[i], springTravel);
     public float TrackSpeed(float x) => Vector3.Dot(Velocity + Vector3.Cross(spin, transform.right * x), transform.forward);
 

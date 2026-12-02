@@ -20,7 +20,7 @@ public class VehicleGun : MonoBehaviour
     public Trigger Trigger { get; private set; }
     public bool HasTwo => coax != null;
     public void Use(int i) { if (HasTwo) Trigger = i == 0 ? cannon : coax; }
-    Vector3 Muzzle => coax != null && Trigger == coax ? turret.barrel.TransformPoint(CoaxAt) : turret.Muzzle;
+    Vector3 Muzzle => coax != null && Trigger == coax ? turret.OnBarrel(CoaxAt) : turret.Muzzle;
     public bool TestFire { get; set; }
     public Vector3 AimPoint { get; private set; }
 
@@ -50,12 +50,25 @@ public class VehicleGun : MonoBehaviour
 
     void OnEnable()
     {
-        if (coax != null) { coax.rounds = coax.weapon.magazine; coax.reloadUntil = 0f; Trigger = cannon; }
-        if (Trigger != null) { Trigger.rounds = Trigger.weapon.magazine; Trigger.reloadUntil = 0f; }
-        if (secondTrigger != null) { secondTrigger.rounds = secondTrigger.weapon.magazine; secondTrigger.reloadUntil = 0f; }
+        if (coax != null) { coax.Reset(); Trigger = cannon; }
+        Trigger?.Reset();
+        secondTrigger?.Reset();
         if (turret) turret.Centre();
         if (second) second.Centre();
     }
+
+    float last = -1f;
+    Trigger lastOf;
+    // Sounds of loading
+    void Clicks()
+    {
+        float now = Trigger.Progress;
+        if (lastOf == Trigger && now >= 0f && last >= 0f)
+            foreach (float at in LoadClicks)
+                if (last < at && now >= at) Guns.Instance.Sound(5, transform.position, 0.6f);
+        last = now; lastOf = Trigger;
+    }
+    static readonly float[] LoadClicks = { 0.15f, 0.55f, 0.85f };
 
     void LateUpdate()
     {
@@ -64,6 +77,9 @@ public class VehicleGun : MonoBehaviour
         var mouse = Mouse.current;
         bool fire = TestFire || mouse != null && mouse.leftButton.isPressed && !WeatherMenu.IsOpen && !GameFlow.Covering;
         carrier = vehicle.Velocity;
+        Clicks();
+        var kb = Keyboard.current;
+        if (kb != null && kb[Key.G].wasPressedThisFrame && !WeatherMenu.IsOpen && !GameFlow.Covering) Trigger.Reload();
         if (straightAhead)
         {
             Vector3 from = transform.TransformPoint(muzzle);
@@ -71,7 +87,6 @@ public class VehicleGun : MonoBehaviour
             return;
         }
 
-        var kb = Keyboard.current;
         if (HasTwo && kb != null && !WeatherMenu.IsOpen && !GameFlow.Covering)
         {
             if (kb[Key.Digit1].wasPressedThisFrame) Use(0);
@@ -80,12 +95,15 @@ public class VehicleGun : MonoBehaviour
         var cam = Guns.Instance.cam.transform;
         float skip = Vector3.Distance(cam.position, turret.transform.position) + 4f;      // start looking beyond the vehicle itself
         AimPoint = Guns.LookPoint(cam.position + cam.forward * skip, cam.forward, kind == Kind.NavalGun ? 7000f : 3000f);
+        turret.Loading(cannon.Progress, kind == Kind.HeavyMachineGun ? 9f : kind == Kind.AutoCannon ? 12f : kind == Kind.NavalGun ? 14f : 2.5f);
         turret.Aim(AimPoint, Trigger.weapon, carrier, dt);
         Vector3 at = Muzzle;
         if (fire && Trigger.Pull(at, turret.Forward, carrier, 1, vehicle, at) > 0 && Trigger != coax)
             turret.Kick(kind == Kind.NavalGun ? 0.7f : kind == Kind.TankGun ? 0.45f : kind == Kind.AutoCannon ? 0.18f : 0.05f);
 
         if (!second) return;
+        second.Loading(secondTrigger.Progress, 15f);
+        second.spinning = fire && !secondTrigger.Reloading && second.OnTarget;
         second.Aim(AimPoint, secondTrigger.weapon, carrier, dt);
         if (fire && second.OnTarget && Vector3.Distance(AimPoint, second.Muzzle) < secondRange && secondTrigger.Pull(second.Muzzle, second.Forward, carrier, 1, vehicle, second.Muzzle) > 0) second.Kick(0.05f);
     }

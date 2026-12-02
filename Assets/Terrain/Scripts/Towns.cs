@@ -19,6 +19,14 @@ public struct RoadSeg
     public float levelA, levelB, half;     // half the width of the tarmac
     public int kind;                       // kind (bits 0-1), bridge (bit 2), road number (bits 3+)
     public float along;                    // distance from the start of the road
+    public float reach;                    // real roads: how far it shapes the land, 0 = not at all. Tunnels: room inside
+    // Real roads: class (bits 0-3), one way (4), lanes (5-8), bridge (9), tunnel (10), free side for a barrier left (11) and right (12), lies on the ground (13), in a city (14), real (15)
+    public uint info;
+    public const uint Real = 1u << 15;
+    public bool IsReal => (info & Real) != 0;
+    public bool IsTunnel => (info >> 10 & 1u) != 0;
+    public bool IsElevated => IsReal && IsBridge;
+    public int Class => (int)(info & 15u);
     public int Kind => kind & 3;
     public bool IsBridge => (kind & Bridge) != 0;
     public int Road => kind >> 3;
@@ -46,14 +54,17 @@ public static class Towns
         public UnsafeList<Building> buildings;
         public UnsafeList<int> townStart, townList, segStart, segList, buildStart, buildList;
         public float sea;
+        public int grid, real;             // squares per side for roads and houses; 1 = real roads
         public int ready;                  // 0 nothing, 1 towns only, 2 roads, 3 buildings too
     }
     class Key { }
     static readonly SharedStatic<Data> shared = SharedStatic<Data>.GetOrCreate<Key>();
     public static ref Data Raw => ref shared.Data;
 
-    public const int TownGrid = 512, SegGrid = 2048;                       // 1024 m and 256 m squares
-    public const float TownSquare = TerrainGen.MapSize / TownGrid, SegSquare = TerrainGen.MapSize / SegGrid;
+    public const int TownGrid = 512, WorldSegGrid = 2048;                  // 1024 m and 256 m squares
+    public const float TownSquare = TerrainGen.MapSize / TownGrid;
+    public static int SegGrid => shared.Data.grid == 0 ? WorldSegGrid : shared.Data.grid;
+    public static float SegSquare => TerrainGen.MapSize / SegGrid;
     public const float Reach = 64f;        // how far from the tarmac a road shapes the land
 
     // Managed copies for drawing
@@ -78,6 +89,8 @@ public static class Towns
     static bool SegRange(double x, double z, in Data d, out int from, out int to)
     {
         from = to = 0;
+        int SegGrid = d.grid == 0 ? WorldSegGrid : d.grid;
+        double SegSquare = TerrainGen.MapSize / SegGrid;
         int gx = (int)math.floor(x / SegSquare), gz = (int)math.floor(z / SegSquare);
         if (d.ready < 2 || gx < 0 || gz < 0 || gx >= SegGrid || gz >= SegGrid) return false;
         from = d.segStart[gz * SegGrid + gx]; to = d.segStart[gz * SegGrid + gx + 1];
@@ -108,27 +121,44 @@ public static class Towns
             }
 
         if (!SegRange(x, z, d, out int from, out int to)) return h;
-        float sum = 0f, weight = 0f, edge = Reach;
+        float sum = 0f, weight = 0f, edge = Reach, rel = 1f, roof = float.MaxValue;
         for (int i = from; i < to; i++)
         {
             RoadSeg s = d.segs[d.segList[i]];
             if (s.Kind == RoadSeg.Clearing) continue;
+            float reach = Reach;
+            if (s.IsReal)
+            {
+                if (s.reach <= 0f || s.IsTunnel) continue;
+                if (s.IsBridge)                              // nothing may stick up through a bridge
+                {
+                    float2 ap = (float2)(p - (double2)s.a), v = s.b - s.a;
+                    float u = math.dot(ap, v) / math.max(math.dot(v, v), 1e-3f);
+                    if (u <= 0f || u >= 1f) continue;
+                    float over = math.length(ap - v * u) - s.half;
+                    if (over < 4f) roof = math.min(roof, math.lerp(s.levelA, s.levelB, u) - 1.7f + math.max(0f, over - 0.8f));
+                    continue;
+                }
+                reach = s.reach;
+            }
             float dist = DistanceTo(p, s, out float t), e = dist - s.half;
-            if (e >= Reach) continue;
-            float near = 1f - math.max(e, 0f) / Reach, q = dist * dist + 0.5f;
+            if (e >= reach) continue;
+            rel = math.min(rel, math.max(e, 0f) / reach);
+            float near = 1f - math.max(e, 0f) / reach, q = s.IsReal ? math.max(e, 0f) * math.max(e, 0f) + 0.015f * dist * dist + 0.3f : dist * dist + 0.5f;
             float w = near * near / (q * q * q);
             sum += math.lerp(s.levelA, s.levelB, t) * w;
             weight += w;
             edge = math.min(edge, e);
         }
-        if (weight <= 0f) return h;
+        if (weight <= 0f) return math.min(h, roof);
+        if (edge <= 0.6f) roof = float.MaxValue;
         // Flat under the road, then banks that get steeper until they meet the natural ground.
         float level = sum / weight, off = math.max(0f, edge - 1.5f), room = 0.5f * off + 0.012f * off * off;
-        float shaped = math.lerp(math.clamp(h, level - room, level + room), h, math.smoothstep(Reach * 0.7f, Reach, edge));
+        float shaped = math.lerp(math.clamp(h, level - room, level + room), h, math.smoothstep(0.7f, 1f, rel));
         float bank = Rivers.BankDistance(x, z, out _);       // leave rivers alone: bridges cross them
         float dry = math.smoothstep(2f, 12f, bank);
         // Banks higher than the bridge are dug away, so nothing sticks up through it
-        return math.min(math.lerp(h, shaped, dry), level + room - 0.3f * (1f - dry) + math.max(0f, h - level) * math.smoothstep(Reach * 0.7f, Reach, edge));
+        return math.min(roof, math.min(math.lerp(h, shaped, dry), level + room - 0.3f * (1f - dry) + math.max(0f, h - level) * math.smoothstep(0.7f, 1f, rel)));
     }
 
     // Distance past the edge of the closest road (negative = on it). 1000 if there is none close.
@@ -141,7 +171,7 @@ public static class Towns
         for (int i = from; i < to; i++)
         {
             RoadSeg s = d.segs[d.segList[i]];
-            if (s.Kind == RoadSeg.Clearing && !clearings) continue;
+            if (s.Kind == RoadSeg.Clearing && !clearings || s.IsTunnel) continue;
             best = math.min(best, DistanceTo(p, s, out _) - s.half);
         }
         return best;
@@ -182,6 +212,48 @@ public static class Towns
         return false;
     }
 
+    public const float TunnelHeight = 5.4f;
+
+    // Real roads: is there a bridge or tunnel floor for something at height y? ground = the land there.
+    public static bool Deck(double x, double z, float y, float ground, out float level)
+    {
+        ref Data d = ref shared.Data;
+        level = 0f;
+        if (d.real == 0 || !SegRange(x, z, d, out int from, out int to)) return false;
+        var p = new double2(x, z);
+        float best = float.MinValue, lowest = float.MaxValue;
+        bool cut = false;
+        for (int i = from; i < to; i++)
+        {
+            RoadSeg s = d.segs[d.segList[i]];
+            if (!s.IsBridge && !s.IsTunnel || DistanceTo(p, s, out float t) > s.half + 0.6f) continue;
+            float l = math.lerp(s.levelA, s.levelB, t) + 0.06f;
+            if (s.IsTunnel && ground > l - 1f && ground < l + s.reach) cut = true;       // the land is open here
+            if (l <= y + 1.4f) best = math.max(best, l);
+            lowest = math.min(lowest, l);
+        }
+        if (lowest == float.MaxValue) return false;
+        if (!cut && ground <= y + 1.4f && ground >= best) return false;                        // standing on the land
+        if (!cut && best == float.MinValue) return false;
+        level = best == float.MinValue ? lowest : best;
+        return true;
+    }
+
+    // Is this spot where a tunnel breaks through the land?
+    public static bool InCut(double x, double z, float ground)
+    {
+        ref Data d = ref shared.Data;
+        if (d.real == 0 || !SegRange(x, z, d, out int from, out int to)) return false;
+        for (int i = from; i < to; i++)
+        {
+            RoadSeg s = d.segs[d.segList[i]];
+            if (!s.IsTunnel || DistanceTo(new double2(x, z), s, out float t) > s.half + 2f) continue;
+            float l = math.lerp(s.levelA, s.levelB, t);
+            if (ground > l - 2f && ground < l + s.reach + 3f) return true;
+        }
+        return false;
+    }
+
     // Is there a building within pad metres?
     public static bool NearBuilding(double x, double z, float pad) => FindBuilding(x, z, pad, out _) >= 0;
 
@@ -190,6 +262,8 @@ public static class Towns
     {
         ref Data d = ref shared.Data;
         local = 0f;
+        int SegGrid = d.grid == 0 ? WorldSegGrid : d.grid;
+        double SegSquare = TerrainGen.MapSize / SegGrid;
         int gx = (int)math.floor(x / SegSquare), gz = (int)math.floor(z / SegSquare);
         if (d.ready < 3 || gx < 0 || gz < 0 || gx >= SegGrid || gz >= SegGrid) return -1;
         var p = new double2(x, z);

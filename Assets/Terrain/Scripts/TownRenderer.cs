@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Unity.Collections;
+using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -12,18 +13,16 @@ public class TownRenderer : MonoBehaviour
     const float NearRange = 6500f, FarRange = 13500f, Refresh = 400f, PoleRange = 3200f;
     const int Cells = 216;                       // 64 m squares for painting roads
     const float Pad = 6f;
-    const int MaxPieces = 65536, MaxList = 262144, MaxItems = 16384, MaxWires = 24576;
+    const int MaxPieces = 131072, MaxList = 1048576, MaxItems = 16384, MaxWires = 24576;
     const int Shapes = (int)StructureMeshes.Shape.Count;
 
     public Camera cam;
     public Material material, wireMaterial;
 
-    struct Piece { public float2 a, b; public float half, along; public uint kind; public float pad; }
-    struct Item { public float3 pos; public float2 axis, half; public float height, roof, pitch; public uint style, seed; }
     struct Wire { public float3 a, b; public float sag, radius; }
 
-    readonly List<Piece> pieces = new List<Piece>();
-    readonly List<Item>[] items = new List<Item>[Shapes];
+    readonly List<CityPiece> pieces = new List<CityPiece>();
+    readonly List<CityItem>[] items = new List<CityItem>[Shapes];
     readonly List<Wire> wires = new List<Wire>();
     readonly Dictionary<int, bool> poleAt = new Dictionary<int, bool>();
     readonly HashSet<int> seen = new HashSet<int>();
@@ -35,18 +34,30 @@ public class TownRenderer : MonoBehaviour
     readonly int[] vertexCount = new int[Shapes];
     readonly MaterialPropertyBlock[] props = new MaterialPropertyBlock[Shapes];
     MaterialPropertyBlock wireProps;
+    readonly int[] drawn = new int[Shapes];
+
+    // Real maps: found by a job
+    bool busy;
+    JobHandle job;
+    CityJob city;
+    NativeArray<TaiwanMap.Sign> signs;
+    Texture2DArray signTexture;
+    GlobalKeyword tunnelKeyword;
+    static int Room(int shape) => shape == (int)StructureMeshes.Shape.Box ? 131072
+        : shape == (int)StructureMeshes.Shape.BoxShade || shape == (int)StructureMeshes.Shape.Deck || shape == (int)StructureMeshes.Shape.Wall ? 32768 : MaxItems;
+    public int Drawn(StructureMeshes.Shape s) => drawn[(int)s];
     double2 builtAt = double.MaxValue;
     int builtShift = -1;
     bool high;                                   // seen from high up: twice as far, with coarser squares
     float Range => high ? FarRange : NearRange;
     float CellSize => high ? 128f : 64f;
 
-    public int BuildingsDrawn => items[0].Count + items[1].Count + items[2].Count;
-    public int PylonsDrawn => items[(int)StructureMeshes.Shape.Pylon].Count;
-    public int PolesDrawn => items[(int)StructureMeshes.Shape.Pole].Count;
-    public int BridgesDrawn => items[(int)StructureMeshes.Shape.Bridge].Count;
+    public int BuildingsDrawn => drawn[0] + drawn[1] + drawn[2] + Drawn(StructureMeshes.Shape.Box) + Drawn(StructureMeshes.Shape.BoxShade);
+    public int PylonsDrawn => Drawn(StructureMeshes.Shape.Pylon);
+    public int PolesDrawn => Drawn(StructureMeshes.Shape.Pole);
+    public int BridgesDrawn => Drawn(StructureMeshes.Shape.Bridge) + Drawn(StructureMeshes.Shape.Deck);
     public int WiresDrawn => wires.Count;
-    public int PiecesUsed => pieces.Count;
+    public int PiecesUsed { get; private set; }
     public int ListUsed => (int)start[Cells * Cells];
     public float LastCollectMs { get; private set; }
 
@@ -64,8 +75,8 @@ public class TownRenderer : MonoBehaviour
             vertexCount[i] = mesh.Length;
             meshes[i] = new ComputeBuffer(mesh.Length, 48);
             meshes[i].SetData(mesh);
-            itemBuffers[i] = new ComputeBuffer(MaxItems, 48);
-            items[i] = new List<Item>();
+            itemBuffers[i] = new ComputeBuffer(Room(i), 48);
+            items[i] = new List<CityItem>();
             props[i] = new MaterialPropertyBlock();
             props[i].SetBuffer("_Parts", meshes[i]);
             props[i].SetBuffer("_Items", itemBuffers[i]);
@@ -74,11 +85,31 @@ public class TownRenderer : MonoBehaviour
         Shader.SetGlobalBuffer("_RoadPieces", pieceBuffer);
         Shader.SetGlobalBuffer("_RoadStart", startBuffer);
         Shader.SetGlobalBuffer("_RoadList", listBuffer);
+        tunnelKeyword = GlobalKeyword.Create("_TUNNELS");
+        Shader.SetKeyword(tunnelKeyword, false);
+        if (Towns.Raw.real == 0) return;
+        city = new CityJob
+        {
+            items = new NativeList<CityItem>(65536, Allocator.Persistent), shapes = new NativeList<byte>(65536, Allocator.Persistent), first = new NativeArray<int>(Shapes + 1, Allocator.Persistent),
+            pieces = new NativeList<CityPiece>(65536, Allocator.Persistent), start = new NativeArray<uint>(start.Length, Allocator.Persistent), list = new NativeList<uint>(262144, Allocator.Persistent),
+            tunnels = new NativeReference<int>(Allocator.Persistent), cells = Cells, maxPieces = MaxPieces,
+            signs = signs = new NativeArray<TaiwanMap.Sign>(TaiwanMap.Signs ?? System.Array.Empty<TaiwanMap.Sign>(), Allocator.Persistent)
+        };
+        signTexture = TaiwanMap.SignTexture();
+        if (signTexture) Shader.SetGlobalTexture("_SignText", signTexture);
+        Shader.SetGlobalVector("_SignCells", new Vector4(TaiwanMap.SignCellsX, TaiwanMap.SignCellsY, 0, 0));
     }
 
     void OnDestroy()
     {
         Shader.SetGlobalVector("_RoadWindow", Vector4.zero);
+        Shader.SetKeyword(tunnelKeyword, false);
+        job.Complete();
+        if (city.items.IsCreated)
+        {
+            city.items.Dispose(); city.shapes.Dispose(); city.first.Dispose(); city.pieces.Dispose(); city.start.Dispose(); city.list.Dispose(); city.tunnels.Dispose(); signs.Dispose();
+        }
+        if (signTexture) Destroy(signTexture);
         pieceBuffer?.Release(); startBuffer?.Release(); listBuffer?.Release(); wireBuffer?.Release();
         for (int i = 0; i < Shapes; i++) { meshes[i]?.Release(); itemBuffers[i]?.Release(); }
     }
@@ -90,7 +121,8 @@ public class TownRenderer : MonoBehaviour
         double2 here = origin.ToMap(c).xz;
         bool wasHigh = high;
         high = WorldWeather.FogDistance > (high ? 8000f : 8800f);
-        if (wasHigh != high || math.any(math.abs(here - builtAt) > (high ? Refresh * 2f : Refresh)) || builtShift != origin.ShiftCount)
+        if (city.items.IsCreated) TickCity(here, origin, wasHigh != high);
+        else if (wasHigh != high || math.any(math.abs(here - builtAt) > (high ? Refresh * 2f : Refresh)) || builtShift != origin.ShiftCount)
         {
             float t = Time.realtimeSinceStartup;
             Collect(here, origin);
@@ -99,13 +131,13 @@ public class TownRenderer : MonoBehaviour
 
         for (int i = 0; i < Shapes; i++)
         {
-            if (items[i].Count == 0) continue;
+            if (drawn[i] == 0) continue;
             var rp = new RenderParams(material)
             {
                 worldBounds = new Bounds(c, Vector3.one * 40000f), matProps = props[i],
-                shadowCastingMode = ShadowCastingMode.On, receiveShadows = false
+                shadowCastingMode = i == (int)StructureMeshes.Shape.Box || i == (int)StructureMeshes.Shape.Tunnel ? ShadowCastingMode.Off : ShadowCastingMode.On, receiveShadows = false
             };
-            Graphics.RenderPrimitives(rp, MeshTopology.Triangles, vertexCount[i], math.min(items[i].Count, MaxItems));
+            Graphics.RenderPrimitives(rp, MeshTopology.Triangles, vertexCount[i], drawn[i]);
         }
         if (wires.Count == 0) return;
         var wp = new RenderParams(wireMaterial)
@@ -114,6 +146,52 @@ public class TownRenderer : MonoBehaviour
             shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false
         };
         Graphics.RenderPrimitives(wp, MeshTopology.Triangles, 60, math.min(wires.Count, MaxWires));
+    }
+
+    void TickCity(double2 here, FloatingOrigin origin, bool changed)
+    {
+        bool moved = builtShift != origin.ShiftCount;
+        if (busy && (moved || job.IsCompleted))
+        {
+            job.Complete();
+            busy = false;
+            if (!moved) Upload();
+        }
+        if (busy || !(changed || moved || math.any(math.abs(here - builtAt) > (high ? Refresh : Refresh * 0.5f)))) return;
+        builtAt = here; builtShift = origin.ShiftCount;
+        city.settings = CDLODTerrain.Instance.settings;
+        city.here = here; city.origin = new double2(origin.X, origin.Z);
+        city.range = Range; city.cellSize = CellSize; city.high = high;
+        city.corner = (float2)(math.floor(here / CellSize) * CellSize - Cells / 2 * CellSize - city.origin);
+        city.items.Clear(); city.shapes.Clear(); city.pieces.Clear(); city.list.Clear();
+        float t = Time.realtimeSinceStartup;
+        job = city.Schedule();
+        JobHandle.ScheduleBatchedJobs();
+        busy = true;
+        if (!moved && PiecesUsed > 0) return;
+        job.Complete();                          // the world has moved: the old lists are in the wrong place
+        busy = false;
+        Upload();
+        LastCollectMs = (Time.realtimeSinceStartup - t) * 1000f;
+    }
+
+    void Upload()
+    {
+        for (int i = 0; i < Shapes; i++)
+        {
+            int a = city.first[i], n = math.min(city.first[i + 1] - a, Room(i));
+            if (n > 0) itemBuffers[i].SetData(city.items.AsArray(), a, 0, n);
+            if (city.first[i + 1] - a > Room(i)) Debug.LogWarning($"Too many {(StructureMeshes.Shape)i}: {city.first[i + 1] - a}");
+            drawn[i] = n;
+        }
+        PiecesUsed = city.pieces.Length;
+        if (PiecesUsed > 0) pieceBuffer.SetData(city.pieces.AsArray(), 0, 0, PiecesUsed);
+        startBuffer.SetData(city.start);
+        start[Cells * Cells] = city.start[Cells * Cells];
+        if (city.list.Length > MaxList) Debug.LogWarning($"Too many road squares: {city.list.Length}");
+        else if (city.list.Length > 0) listBuffer.SetData(city.list.AsArray(), 0, 0, city.list.Length);
+        Shader.SetGlobalVector("_RoadWindow", city.list.Length > MaxList ? Vector4.zero : new Vector4(city.corner.x, city.corner.y, Cells, city.cellSize));
+        Shader.SetKeyword(tunnelKeyword, city.tunnels.Value > 0);
     }
 
     void Collect(double2 here, FloatingOrigin origin)
@@ -142,7 +220,12 @@ public class TownRenderer : MonoBehaviour
                 }
             AddPower(here, o);
         }
-        for (int i = 0; i < Shapes; i++) if (items[i].Count > 0) itemBuffers[i].SetData(items[i], 0, 0, math.min(items[i].Count, MaxItems));
+        for (int i = 0; i < Shapes; i++)
+        {
+            drawn[i] = math.min(items[i].Count, MaxItems);
+            if (drawn[i] > 0) itemBuffers[i].SetData(items[i], 0, 0, drawn[i]);
+        }
+        PiecesUsed = pieces.Count;
         if (wires.Count > 0) wireBuffer.SetData(wires, 0, 0, math.min(wires.Count, MaxWires));
         SortPieces((float2)(corner - o));
     }
@@ -161,18 +244,18 @@ public class TownRenderer : MonoBehaviour
         if (s.IsBridge)
         {
             float len = math.distance(s.a, s.b);
-            items[(int)StructureMeshes.Shape.Bridge].Add(new Item
+            items[(int)StructureMeshes.Shape.Bridge].Add(new CityItem
             {
                 pos = Local((s.a + s.b) * 0.5f, (s.levelA + s.levelB) * 0.5f + 0.06f, o), axis = dir,
                 half = new float2(s.half + 0.6f, len * 0.5f + 0.15f), pitch = (s.levelB - s.levelA) / len, style = 10,
                 roof = s.along + len * 0.5f
             });
         }
-        pieces.Add(new Piece { a = (float2)((double2)s.a - o), b = (float2)((double2)s.b - o), half = s.half, along = s.along, kind = (uint)s.kind });
+        pieces.Add(new CityPiece { a = (float2)((double2)s.a - o), b = (float2)((double2)s.b - o), half = s.half, along = s.along, kind = (uint)s.kind });
 
         if (s.Kind != RoadSeg.Main || math.distancesq((double2)s.a, here) > PoleRange * PoleRange || !HasPole(i)) return;
         float3 p = Local(PoleSpot(s), s.levelA, o);
-        items[(int)StructureMeshes.Shape.Pole].Add(new Item { pos = p, axis = dir, half = 1f, height = 1f, style = 8 });
+        items[(int)StructureMeshes.Shape.Pole].Add(new CityItem { pos = p, axis = dir, half = 1f, height = 1f, style = 8 });
         for (int k = 2; k <= 4; k += 2)
         {
             if (i + k >= Towns.SegCount || Towns.GetSeg(i + k).Road != s.Road || !HasPole(i + k)) continue;
@@ -222,7 +305,7 @@ public class TownRenderer : MonoBehaviour
             BuildingStyle.Pylon => StructureMeshes.Shape.Pylon,
             _ => StructureMeshes.Shape.Flat
         };
-        items[(int)shape].Add(new Item { pos = Local(b.pos, b.ground, o), axis = b.axis, half = b.half, height = b.height, roof = b.roof, style = (uint)b.style, seed = b.seed });
+        items[(int)shape].Add(new CityItem { pos = Local(b.pos, b.ground, o), axis = b.axis, half = b.half, height = b.height, roof = b.roof, style = (uint)b.style, seed = b.seed });
     }
 
     void AddPower(double2 here, double2 o)
@@ -258,7 +341,7 @@ public class TownRenderer : MonoBehaviour
             }
             for (int i = 0; i < n; i++)
             {
-                Piece s = pieces[i];
+                CityPiece s = pieces[i];
                 float2 v = s.b - s.a;
                 float reach = s.half + Pad, r = reach + CellSize * 0.71f;
                 int2 lo = math.max((int2)math.floor((math.min(s.a, s.b) - reach - corner) / CellSize), 0);

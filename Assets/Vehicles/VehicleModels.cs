@@ -5,7 +5,7 @@ using UnityEngine;
 [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
 public class VehicleModels : MonoBehaviour
 {
-    public enum Shape { Truck, SportsCar, Wheel, PatrolBoat, Frigate, TruckMount, TruckGun, BoatMount, BoatGun, ShipMount, ShipGun, CloseMount, CloseGun, Tank, TankMount, TankGun }
+    public enum Shape { Truck, SportsCar, Wheel, PatrolBoat, Frigate, TruckMount, TruckGun, BoatMount, BoatGun, ShipMount, ShipGun, CloseMount, CloseGun, Tank, TankMount, TankGun, TruckAmmo, CloseBarrels }
     public Shape shape;
     public float wheelRadius = 0.42f;
 
@@ -27,21 +27,40 @@ public class VehicleModels : MonoBehaviour
                 Box(0, 0.40f, 0.02f, 0.40f, 0.22f, 0.26f, 0.34f);                       // shield
                 break;
             case Shape.TruckGun:
-                Box(2, 0.08f, -0.09f, 0.09f, -0.45f, 0.35f);
-                Box(2, 0.10f, -0.14f, 0.04f, -0.15f, 0.12f, x: 0.17f);                  // ammunition box
-                Tube(2, 0.045f, 0.045f, 0.35f, 0.75f);
-                Tube(2, 0.025f, 0.025f, 0.75f, 1.45f);
-                Tube(2, 0.04f, 0.04f, 1.45f, 1.55f);
+                Box(2, 0.075f, -0.09f, 0.085f, -0.45f, 0.35f);
+                Box(0, 0.060f, 0.085f, 0.115f, -0.30f, 0.20f, 0.045f, -0.28f, 0.17f);       // feed cover
+                Box(2, 0.10f, -0.02f, 0.06f, -0.08f, 0.10f);                                // feed tray
+                Box(2, 0.02f, -0.06f, 0.06f, -0.58f, -0.44f, x: -0.07f);                    // grips
+                Box(2, 0.02f, -0.06f, 0.06f, -0.58f, -0.44f, x: 0.07f);
+                Box(2, 0.015f, 0.0f, 0.03f, -0.20f, 0.02f, x: 0.095f);                      // handle
+                Tube(2, 0.05f, 0.048f, 0.35f, 0.82f);
+                for (int i = 0; i < 6; i++) Tube(0, 0.054f, 0.054f, 0.38f + i * 0.07f, 0.41f + i * 0.07f);     // cooling rings
+                Tube(2, 0.026f, 0.024f, 0.82f, 1.42f);
+                Tube(2, 0.032f, 0.052f, 1.42f, 1.55f);
+                Box(2, 0.006f, 0.02f, 0.13f, 0.76f, 0.79f);                                 // front sight
+                Box(2, 0.03f, 0.11f, 0.17f, -0.36f, -0.33f);
+                break;
+            case Shape.TruckAmmo:
+                Box(0, 0.085f, -0.17f, 0.04f, -0.15f, 0.13f);
+                Box(2, 0.088f, 0.035f, 0.055f, -0.155f, 0.135f);
+                Box(2, 0.092f, -0.10f, -0.08f, -0.155f, 0.135f);
                 break;
             case Shape.BoatMount:
                 Tube(0, 0.6f, 0.55f, -0.65f, -0.35f, true);
                 Box(0, 0.55f, -0.4f, 0.45f, -0.7f, 0.65f, 0.40f, -0.55f, 0.35f);
                 break;
             case Shape.BoatGun:
-                Box(2, 0.17f, -0.15f, 0.15f, -0.2f, 0.75f);
-                Tube(2, 0.085f, 0.07f, 0.75f, 1.6f);
-                Tube(2, 0.055f, 0.05f, 1.6f, 2.8f);
-                Tube(2, 0.085f, 0.085f, 2.8f, 3.0f);
+                Box(0, 0.20f, -0.20f, 0.20f, -0.45f, 0.75f, 0.17f, -0.40f, 0.65f);
+                Box(2, 0.12f, -0.14f, 0.14f, 0.0f, 0.30f, x: 0.30f);                        // ammunition feed
+                Box(1, 0.07f, 0.20f, 0.36f, -0.1f, 0.22f, 0.06f, x: -0.10f);                // sight
+                Tube(2, 0.11f, 0.095f, 0.75f, 1.25f);
+                for (int i = 0; i < 5; i++) Tube(0, 0.125f, 0.125f, 0.80f + i * 0.09f, 0.84f + i * 0.09f);     // recoil spring
+                Tube(2, 0.075f, 0.066f, 1.25f, 2.1f);
+                Tube(2, 0.060f, 0.052f, 2.1f, 2.75f);
+                Tube(2, 0.090f, 0.090f, 2.72f, 2.79f);
+                Tube(2, 0.065f, 0.065f, 2.79f, 2.84f);
+                Tube(2, 0.095f, 0.095f, 2.84f, 2.92f);
+                Tube(2, 0.065f, 0.085f, 2.92f, 3.0f);
                 break;
             case Shape.ShipMount:
                 Tube(0, 2.2f, 2.0f, -2.2f, -1.3f, true);
@@ -49,8 +68,13 @@ public class VehicleModels : MonoBehaviour
                 break;
             case Shape.ShipGun:
                 Box(2, 0.5f, -0.45f, 0.45f, 0.6f, 2.3f, 0.4f);
-                Tube(2, 0.26f, 0.2f, 2.3f, 4.2f);
-                Tube(2, 0.16f, 0.14f, 4.2f, 7.2f);
+                Tube(0, 0.34f, 0.30f, 2.2f, 2.9f);
+                Tube(2, 0.26f, 0.21f, 2.9f, 4.4f);
+                Tube(0, 0.25f, 0.25f, 4.35f, 4.55f);
+                Tube(2, 0.18f, 0.135f, 4.55f, 6.75f);
+                Tube(2, 0.20f, 0.20f, 6.70f, 6.85f);
+                Tube(2, 0.15f, 0.15f, 6.85f, 6.95f);
+                Tube(2, 0.20f, 0.18f, 6.95f, 7.2f);
                 break;
             case Shape.Tank: Tank(); break;
             case Shape.TankMount:
@@ -66,11 +90,17 @@ public class VehicleModels : MonoBehaviour
                 break;
             case Shape.TankGun:
                 Box(0, 0.48f, -0.26f, 0.26f, -0.25f, 0.55f, 0.40f);                               // shield round the gun
+                Box(0, 0.30f, -0.20f, 0.20f, 0.50f, 0.85f, 0.24f, 0.50f, 0.80f);
                 Tube(2, 0.04f, 0.04f, 0.5f, 0.75f, false, 0.38f, 0.05f);                          // machine gun
-                Tube(2, 0.14f, 0.13f, 0.55f, 2.2f);
-                Tube(0, 0.18f, 0.18f, 2.2f, 2.9f);
-                Tube(2, 0.12f, 0.11f, 2.9f, 4.9f);
-                Tube(2, 0.13f, 0.13f, 4.9f, 5.1f);
+                Tube(0, 0.165f, 0.155f, 0.80f, 2.2f);                                             // heat sleeve
+                for (int i = 0; i < 4; i++) Tube(2, 0.170f, 0.170f, 0.95f + i * 0.36f, 0.99f + i * 0.36f);
+                Tube(2, 0.20f, 0.20f, 2.2f, 2.24f);
+                Tube(0, 0.19f, 0.19f, 2.24f, 2.95f);                                              // smoke clearer
+                Tube(2, 0.20f, 0.20f, 2.95f, 2.99f);
+                Tube(0, 0.145f, 0.130f, 2.99f, 4.75f);
+                for (int i = 0; i < 3; i++) Tube(2, 0.150f, 0.150f, 3.35f + i * 0.45f, 3.39f + i * 0.45f);
+                Tube(2, 0.125f, 0.125f, 4.75f, 5.1f);
+                Box(2, 0.05f, 0.10f, 0.20f, 4.88f, 5.04f);                                        // aiming mirror
                 break;
             case Shape.CloseMount:
                 Tube(0, 0.8f, 0.7f, -1.1f, -0.6f, true);
@@ -79,7 +109,12 @@ public class VehicleModels : MonoBehaviour
                 break;
             case Shape.CloseGun:
                 Box(2, 0.25f, -0.2f, 0.2f, 0.1f, 0.7f);
-                Tube(2, 0.12f, 0.12f, 0.7f, 2.2f);
+                Tube(0, 0.20f, 0.17f, 0.65f, 0.95f);
+                Tube(0, 0.22f, 0.22f, -0.15f, 0.12f, false, 0f, -0.32f);                          // ammunition drum
+                break;
+            case Shape.CloseBarrels:
+                for (int i = 0; i < 6; i++) { float t = i * Mathf.PI / 3f; Tube(2, 0.026f, 0.026f, 0.9f, 2.2f, false, Mathf.Cos(t) * 0.085f, Mathf.Sin(t) * 0.085f); }
+                foreach (float z in new[] { 1.25f, 1.7f, 2.1f }) Tube(2, 0.118f, 0.118f, z, z + 0.06f);
                 break;
         }
         var mesh = new Mesh { name = shape.ToString(), subMeshCount = 3 };

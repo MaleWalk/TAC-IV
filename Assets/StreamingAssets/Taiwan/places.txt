@@ -1,0 +1,257 @@
+city	309144	416331	新北市	New Taipei	3979208
+city	191422	151550	高雄市	Kaohsiung	2779371
+city	226359	322282	臺中市	Taichung	2767239
+city	319025	419196	臺北市	Taipei	2695704
+city	292529	414180	桃園市	Taoyuan	2147763
+city	178587	192689	臺南市	Tainan	1886033
+city	258978	393505	新竹市	Hsinchu	453120
+town	292597	414282	桃園區	Taoyuan District	434243
+town	284854	411103	中壢區	Zhongli District	396453
+city	337230	429719	基隆市	Keelung	372100
+city	206325	246809	嘉義市	Chiayi	269874
+town	215606	313188	彰化市	Changhua City	234690
+town	185994	196535	永康區	Yongkang District	232210
+town	284195	408931	平鎮區	Pingzhen District	221587
+town	262556	397165	竹北市	Zhubei City	211746
+town	259478	393294	東區	East District	209826
+town	209897	156179	屏東市	Pingtung City	201644
+town	290894	407049	八德區	Bade District	192922
+town	178606	198878	安南區	Annan District	191196
+town	276879	404692	楊梅區	Yangmei District	163959
+town	291579	420563	蘆竹區	Luzhu District	158802
+town	296240	414135	龜山區	Guishan	152817
+town	259158	394513	北區	North District	152332
+town	218842	299664	員林市	Yuanlin City	124932
+town	284011	399859	龍潭區	Longtan District	120201
+town	214956	271580	斗六市	Douliu City	108401
+town	277102	166421	臺東市	Taitung	106368
+town	323891	302315	花蓮市	Hualien	105034
+town	253306	380205	頭份市	Toufen	103157
+town	229941	294231	南投市	Nantou City	100960
+town	229614	301305	草屯鎮	Caotun Township	98431
+town	271359	385711	竹東鎮	Zhudong	96518
+town	338339	387658	宜蘭市	Yilan City	95907
+town	291138	401725	大溪區	Daxi District	94102
+town	210753	316233	和美鎮	Hemei Township	91162
+town	243833	366364	苗栗市	Miaoli	89892
+town	281845	422012	大園區	Dayuan District	87158
+town	204700	310566	鹿港鎮	Lukang Township	86709
+town	249336	379899	竹南鎮	Zhunan Town	85010
+town	319479	301295	吉安鄉	Ji'an	83656
+town	259004	300476	埔里鎮	Puli Township	81574
+town	266876	403913	湖口鄉	Hukou	81550
+town	256333	392461	香山區	Xiangshan District	78775
+town	192283	227776	新營區	Xinying District	78101
+town	185398	190546	仁德區	Rende District	74637
+town	339759	379367	羅東鎮	Luodong	72485
+town	203806	254610	民雄鄉	Minxueng Township	71834
+town	205585	271960	虎尾鎮	Huwei Township	70815
+town	189735	189966	歸仁區	Guiren District	68170
+town	270444	418954	觀音區	Guanyin District	65555
+town	117026	256866	馬公市	Magong City	61740
+town	177910	211965	佳里區	Jiali District	59458
+town	260793	404104	新豐鄉	Xinfeng Township	58614
+town	209214	299801	溪湖鎮	Xihu Township	55675
+town	228790	277402	竹山鎮	Zhushan Township	55493
+town	215127	143730	潮州鎮	Chaozhou	54703
+town	217616	150525	內埔鄉	Neipu	53583
+town	342353	374672	冬山鄉	Dongshan	53327
+town	198444	293193	二林鎮	Erlin Township	51516
+town	209143	148102	萬丹鄉	Wandan	51261
+town	200621	240962	水上鄉	Shuishang Township	50084
+town	272826	411847	新屋區	Xinwu District	48772
+town	206488	134182	東港鎮	Dongang	48097
+town	190136	208246	善化區	Shanhua District	47660
+town	205584	309594	福興鄉	Fuxing Township	47479
+town	227015	352904	苑裡鎮	Yuanli	47040
+town	207730	281897	西螺鎮	Xiluo Township	46597
+town	215162	307533	花壇鄉	Huatan Township	46142
+town	213353	240568	中埔鄉	Zhongpu Township	45395
+town	209013	268796	斗南鎮	Dounan Township	45227
+town	185900	277107	麥寮鄉	Mailiao Township	45126
+town	185178	213749	麻豆區	Madou District	44812
+town	191262	197972	新化區	Xinhua District	43727
+town	219965	292815	社頭鄉	Shetou	43342
+town	185136	245155	朴子市	Puzi City	42585
+town	219465	288866	田中鎮	Tianzhong	42152
+town	190936	257332	北港鎮	Beigang Township	40658
+town	347480	370284	蘇澳鎮	Su'ao Township	40493
+town	342930	380227	五結鄉	Wujie	39657
+town	211592	308158	秀水鄉	Xiushui Township	39344
+town	231882	286290	名間鄉	Mingjian Township	39220
+town	216123	295881	永靖鄉	Yongjing Township	37773
+town	193988	244485	太保市	Taibao City	37497
+town	241075	372137	後龍鎮	Houlong	37251
+town	216094	303488	大村鄉	Dacun Township	36762
+town	209999	320578	伸港鄉	Shengang Township	36756
+town	189928	202346	新市區	Xinshi District	36268
+town	216265	251388	竹崎鄉	Zhuqi Township	36226
+town	340116	395609	礁溪鄉	Jiaoxi Township	35948
+town	206781	143029	新園鄉	Xinyuan	35680
+town	230123	358579	通霄鎮	Tongxiao	35433
+town	215705	299020	埔心鄉	Puxin Township	34788
+town	193901	189413	關廟區	Guanmiao District	34601
+town	244742	360231	公館鄉	Gongguan	34210
+town	192950	295919	芳苑鄉	Fangyuan Township	34039
+town	213441	289996	北斗鎮	Beidou Township	33253
+town	269343	395877	新埔鎮	Xinpu	33002
+town	207568	304280	埔鹽鄉	Puyan Township	32782
+town	195544	254684	新港鄉	Xingang Township	32385
+town	335313	386670	員山鄉	Yuanshan	32376
+town	217463	264652	古坑鄉	Gukeng Township	31995
+town	208193	260392	大林鎮	Dalin Township	31379
+town	207376	292247	埤頭鄉	Bitou Township	30797
+town	235783	83017	恆春鎮	Hengchun	30783
+town	184023	207167	安定區	Anding District	30447
+town	211079	287767	溪州鄉	Xizhou Township	30391
+town	213604	157745	長治鄉	Changzhi	30159
+town	345345	399580	頭城鎮	Toucheng Township	29666
+town	200190	268619	土庫鎮	Tuku Township	29275
+town	211421	277764	莿桐鄉	Citong Township	29089
+town	202202	232469	白河區	Baihe District	28819
+town	178995	258158	口湖鄉	Kouhu Township	28074
+town	213887	292312	田尾鄉	Tianwei Township	27567
+town	202528	278959	二崙鄉	Erlun Township	27518
+town	177002	235560	布袋鎮	Budai Township	27509
+town	279928	391965	關西鎮	Guanxi	27051
+town	210239	169069	里港鄉	Ligang	26995
+town	178253	219393	學甲區	Xuejia District	26377
+town	192275	265514	元長鄉	Yuanchang Township	26361
+town	218277	166337	鹽埔鄉	Yanpu	26199
+town	185173	257041	水林鄉	Shuilin Township	26071
+town	187118	229033	鹽水區	Yanshui District	25871
+town	175685	244450	東石鄉	Dongshi Township	25307
+town	196285	277609	崙背鄉	Lunbei Township	25083
+town	221109	174303	高樹鄉	Gaoshu	24882
+town	180424	207257	西港區	Xigang District	24870
+town	220303	123374	枋寮鄉	Fangliao	24826
+town	295016	230154	玉里鎮	Yuli	24740
+town	186875	219686	下營區	Xiaying District	24508
+town	341643	387108	壯圍鄉	Zhuangwei	24236
+town	179998	271222	臺西鄉	Taixi Township	24212
+town	183149	264263	四湖鄉	Sihu Township	24151
+town	196992	234180	後壁區	Houbi District	24066
+town	224402	305721	芬園鄉	Fenyuan Township	23881
+town	189737	248303	六腳鄉	Liujiao Township	23787
+town	174073	209250	七股區	Qigu District	23172
+town	195852	219365	六甲區	Liujia District	22406
+town	209777	164703	九如鄉	Jiuru	22083
+town	192174	214852	官田區	Guantian District	21535
+town	191674	224556	柳營區	Liuying District	21520
+town	328259	378081	三星鄉	Sanxing	21422
+town	201200	229726	東山區	Dongshan District	21320
+town	217733	146201	萬巒鄉	Wanluan	20609
+town	323603	308628	新城鄉	Xincheng	20274
+town	270147	389987	芎林鄉	Qionglin	20226
+town	176039	215751	將軍區	Jiangjun District	20051
+town	216948	258269	梅山鄉	Meishan Township	19800
+town	215977	129013	佳冬鄉	Jiadong	19689
+town	204046	265069	大埤鄉	Dabi Township	19480
+town	247685	308762	國姓鄉	Guoxing Township	19098
+town	184777	230867	義竹鄉	Yizhu Township	18822
+town	240650	358117	銅鑼鄉	Tongluo	18465
+town	222700	277189	林內鄉	Linnei Township	18453
+town	212230	130837	林邊鄉	Linbian	18317
+town	313977	289937	壽豐鄉	Shoufeng	18146
+town	247476	283286	水里鄉	Shuili Township	18015
+town	237024	276043	鹿谷鄉	Lugu Township	18010
+town	270135	170588	卑南鄉	Beinan	17443
+town	215260	147510	竹田鄉	Zhutian	17351
+town	192958	287976	大城鄉	Dacheng Township	17284
+town	208363	318758	線西鄉	Xianxi Township	16939
+town	238859	349933	三義鄉	Sanyi	16813
+town	247281	270597	信義鄉	Xinyi Township	16381
+town	255633	292690	魚池鄉	Yuchi Township	16154
+town	212205	139782	崁頂鄉	Kanding	15916
+town	244338	338845	卓蘭鎮	Zhuolan Township	15866
+town	191459	239085	鹿草鄉	Lucao Township	15808
+town	325785	317616	秀林鄉	Xiulin	15796
+town	275728	306879	仁愛鄉	Renai Township	15709
+town	223311	282790	二水鄉	Ershui Township	15500
+town	203859	288833	竹塘鄉	Zhutang Township	15491
+town	185918	268339	東勢鄉	Dongshi Township	15120
+town	238381	290779	中寮鄉	Zhongliao Township	15083
+town	248554	351020	大湖鄉	Dahu	15070
+town	200282	260247	溪口鄉	Xikou Township	14933
+town	124625	258727	湖西鄉	Huxi Township	14435
+town	301114	205139	成功鎮	Chenggong	14411
+town	261232	388943	寶山鄉	Baoshan	14398
+town	206574	207065	玉井區	Yujing District	14281
+town	191826	270476	褒忠鄉	Baozhong Township	13167
+town	248473	374872	造橋鄉	Zaoqiao	13166
+town	305341	267584	光復鄉	Guangfu	13032
+town	197151	120744	琉球鄉	Xiaoliuqiu	12423
+town	276436	383546	橫山鄉	Hengshan	12226
+town	300545	248493	瑞穗鄉	Ruisui	11757
+town	216684	245028	番路鄉	Fanlu Township	11695
+town	172695	223365	北門區	Beimen District	11333
+town	262898	150844	太麻里鄉	Taimali	11304
+town	297718	394518	復興區	Fuxing	11192
+town	213560	154816	麟洛鄉	Linluo	11125
+town	247037	368123	頭屋鄉	Touwu	11102
+town	240385	285205	集集鎮	Jiji Township	11035
+town	308190	275961	鳳林鎮	Fenglin	11004
+town	211706	137059	南州鄉	Nanzhou	10808
+town	287751	213379	富里鄉	Fuli	10557
+town	262053	370861	南庄鄉	Nanzhuang	10391
+town	196213	207152	大內區	Danei District	9962
+town	215788	134808	新埤鄉	Xinpi	9927
+town	209683	212769	楠西區	Nanxi District	9898
+town	119200	267936	白沙鄉	Baisha Township	9799
+town	282507	382263	尖石鄉	Jianshi	9532
+town	208616	198091	南化區	Nanhua District	8838
+town	278853	198680	關山鎮	Guanshan	8811
+town	232649	90916	車城鄉	Checheng	8741
+town	293357	190160	東河鄉	Donghe	8686
+town	267879	381917	北埔鄉	Beipu	8647
+town	109823	260820	西嶼鄉	Xiyu Township	8403
+town	284178	206996	池上鄉	Chishang	8375
+town	276093	183905	鹿野鄉	Luye	8018
+town	245507	85019	滿州鄉	Manzhou	7847
+town	229473	170032	三地門鄉	Sandimen	7662
+town	224454	140973	來義鄉	Laiyi	7494
+town	308322	228381	長濱鄉	Changbin	7399
+town	195751	205135	山上區	Shanshang District	7359
+town	237537	365856	西湖鄉	Xihu	7288
+town	258111	376703	三灣鄉	Sanwan	6884
+town	229273	157871	瑪家鄉	Majia	6773
+town	304050	272636	萬榮鄉	Wanrong	6440
+town	250839	120409	大武鄉	Dawu	6238
+town	323663	379288	大同鄉	Datong	6083
+town	293188	231892	卓溪鄉	Zhuoxi	6036
+town	343770	356096	南澳鄉	Nan'ao	5938
+town	252786	353729	泰安鄉	Tai'an	5930
+town	232995	245637	阿里山鄉	Alishan	5664
+town	226320	111957	枋山鄉	Fangshan	5535
+town	264130	380442	峨眉鄉	Emei	5312
+town	230489	149582	泰武鄉	Taiwu	5262
+town	108869	233774	望安鄉	Wangan Township	5131
+town	318598	88471	蘭嶼鄉	Orchid Island	5083
+town	201411	199968	左鎮區	Zuozhen District	4980
+town	223916	123790	春日鄉	Chunri	4855
+town	238512	96616	牡丹鄉	Mudan	4853
+town	231688	105087	獅子鄉	Shizi	4827
+town	220588	226348	大埔鄉	Dapu Township	4610
+town	274222	374277	五峰鄉	Wufeng	4515
+town	254090	363951	獅潭鄉	Shitan	4475
+town	315428	259808	豐濱鄉	Fengbin	4439
+town	280237	204732	海端鄉	Haiduan	4283
+town	197002	189509	龍崎區	Longqi District	4107
+town	100872	217194	七美鄉	Qimei Township	3755
+county	312767	156048	綠島鄉	Green Island	3724
+town	259192	148638	金峰鄉	Jinfeng	3612
+town	250205	115354	達仁鄉	Daren	3524
+town	270812	182617	延平鄉	Yanping	3523
+town	235645	164815	霧臺鄉	Wutai	3285
+town	105983	414882	烏坵鄉	Wuqiu	669
+county	243964	366728	苗栗縣	Miaoli County	0
+county	277610	166346	臺東縣	Taitung County	0
+county	189914	244451	嘉義縣	Chiayi County	0
+county	263441	395727	新竹縣	Hsinchu County	0
+county	230674	293387	南投縣	Nantou County	0
+county	213659	270922	雲林縣	Yunlin County	0
+county	215824	312611	彰化縣	Changhua County	0
+county	325201	303347	花蓮縣	Hualien County	0
+county	115801	257245	澎湖縣	Penghu	0
+county	339342	385262	宜蘭縣	Yilan County	0
+county	209528	158394	屏東縣	Pingtung County	0

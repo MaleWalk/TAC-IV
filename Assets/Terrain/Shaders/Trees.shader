@@ -84,6 +84,7 @@ Shader "Custom/Trees"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _REALTIME_GI
             Varyings VertLit(uint id : SV_VertexID, uint instance : SV_InstanceID)
             {
                 Varyings o = Vert(id, instance);
@@ -99,7 +100,7 @@ Shader "Custom/Trees"
                 [branch] if (i.shade > 0 && dot(i.positionWS - cam, i.positionWS - cam) < 1230.0 * 1230.0) sun *= NearShadow(i.positionWS + n * 0.15);
                 float wrapped = saturate(dot(n, _SunDirection.xyz) * 0.75 + 0.25);          // soft light through leaves
                 float through = pow(saturate(dot(normalize(i.positionWS - cam), _SunDirection.xyz)), 4) * 0.35;
-                float3 ambient = Ambient(n);
+                float3 ambient = AmbientAt(n, i.positionCS.xy);
                 #ifdef _SCREEN_SPACE_OCCLUSION
                 ambient *= GetScreenSpaceAmbientOcclusion(GetNormalizedScreenSpaceUV(i.positionCS)).indirectAmbientOcclusion;
                 #endif

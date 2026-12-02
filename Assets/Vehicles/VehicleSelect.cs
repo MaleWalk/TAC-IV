@@ -8,6 +8,7 @@ public class VehicleSelect : MonoBehaviour
 {
     public Vehicle[] vehicles;
     public ChaseCamera chase;
+    public Material iconMaterial;
 
     public static VehicleSelect Instance { get; private set; }
     public Vehicle Current { get; private set; }
@@ -17,7 +18,8 @@ public class VehicleSelect : MonoBehaviour
     bool canResume;
     string headline;
     double3 firstPoint;
-    GUIStyle titleStyle, button, label;
+    GUIStyle titleStyle, button, label, cardTitle, cardText;
+    RenderTexture[] icons;
 
     void Awake()
     {
@@ -27,16 +29,38 @@ public class VehicleSelect : MonoBehaviour
 
     void Start()
     {
+        MakeIcons();
         var t = CDLODTerrain.Instance;
         firstPoint = new double3(t.startPosition.x, 0, t.startPosition.y);
         if (!GameFlow.Instance) Open("Choose your vehicle");
     }
 
-    void OnDestroy() => Time.timeScale = 1f;
+    // Another first start point, for the next vehicle.
+    public void StartAt(float x, float z) { firstPoint = new double3(x, 0, z); startHere = false; }
+
+    void OnDestroy()
+    {
+        Time.timeScale = 1f;
+        if (icons != null) foreach (var t in icons) if (t) { t.Release(); Destroy(t); }
+    }
+
+    // A side view of each vehicle. Made again if the graphics card lost them.
+    void MakeIcons()
+    {
+        if (!iconMaterial) return;
+        icons ??= new RenderTexture[vehicles.Length];
+        for (int i = 0; i < icons.Length; i++)
+        {
+            if (icons[i] && icons[i].IsCreated()) continue;
+            if (icons[i]) Destroy(icons[i]);
+            icons[i] = VehicleIcons.Make(vehicles[i], iconMaterial);
+        }
+    }
 
     public void Open(string why, bool resumable = false)
     {
         headline = why;
+        if (icons != null) MakeIcons();
         canResume = resumable && Current;
         startHere = Current;        // after the first choice, default to staying nearby
         IsOpen = true;
@@ -101,27 +125,58 @@ public class VehicleSelect : MonoBehaviour
         GUI.matrix = Matrix4x4.Scale(Vector3.one * scale);
         float w = Screen.width / scale;
         titleStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 36, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
-        button ??= new GUIStyle(GUI.skin.button) { fontSize = 22, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(24, 12, 8, 8), richText = true };
+        button ??= new GUIStyle(GUI.skin.button) { fontSize = 20, alignment = TextAnchor.MiddleCenter };
         label ??= new GUIStyle(GUI.skin.label) { fontSize = 18, alignment = TextAnchor.MiddleCenter };
 
         GUI.color = new Color(0, 0, 0, 0.6f);
         GUI.DrawTexture(new Rect(0, 0, w, 900), Texture2D.whiteTexture);
         GUI.color = Color.white;
-        GUI.Label(new Rect(0, 60, w, 60), headline, titleStyle);
+        GUI.Label(new Rect(0, 48, w, 60), headline, titleStyle);
 
-        const float bw = 620f;
-        float x = (w - bw) / 2f, y = 125f;
-        for (int i = 0; i < vehicles.Length; i++, y += 80f)
-            if (GUI.Button(new Rect(x, y, bw, 70), $"<b>{i + 1}   {vehicles[i].title}</b>\n<size=16>      {vehicles[i].description}</size>", button)) { Pick(i); return; }
-
-        y += 10f;
-        if (Current)
+        cardTitle ??= new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold };
+        cardText ??= new GUIStyle(GUI.skin.label) { fontSize = 15, wordWrap = true };
+        const float gap = 18f;
+        int across = w > 1150f ? 4 : w > 820f ? 3 : 2, rows = (vehicles.Length + across - 1) / across;
+        float cw = Mathf.Min(310f, (w - 60f - gap * (across - 1)) / across), ch = Mathf.Min(264f, (640f - gap * (rows - 1)) / rows);
+        float top = 128f;
+        for (int i = 0; i < vehicles.Length; i++)
         {
-            if (GUI.Button(new Rect(x, y, bw, 48), startHere ? "Start: near where I am now   (click or Tab to change)" : "Start: first start point   (click or Tab to change)", button)) startHere = !startHere;
-            y += 58f;
+            int row = i / across, inRow = Mathf.Min(across, vehicles.Length - row * across);
+            float left = (w - inRow * cw - (inRow - 1) * gap) / 2f + (i % across) * (cw + gap);
+            var r = new Rect(left, top + row * (ch + gap), cw, ch);
+            bool over = r.Contains(Event.current.mousePosition), now = vehicles[i] == Current;
+            GUI.color = over ? new Color(0.20f, 0.29f, 0.38f, 0.96f) : new Color(0.10f, 0.13f, 0.16f, 0.92f);
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            // Lighter band behind the picture, with a line under it
+            GUI.color = new Color(0.55f, 0.65f, 0.75f, over ? 0.30f : 0.20f);
+            float pic = ch - 106f;
+            GUI.DrawTexture(new Rect(r.x, r.y, cw, pic + 16f), Texture2D.whiteTexture);
+            GUI.color = over ? new Color(1f, 0.8f, 0.3f) : now ? new Color(0.45f, 0.75f, 1f) : new Color(1, 1, 1, 0.18f);
+            GUI.DrawTexture(new Rect(r.x, r.y + pic + 16f, cw, over || now ? 3f : 1f), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            if (icons != null && icons[i]) GUI.DrawTexture(new Rect(r.x + 12f, r.y + 8f, cw - 24f, pic), icons[i], ScaleMode.ScaleToFit, true);
+            GUI.Label(new Rect(r.x + 14f, r.y + pic + 22f, cw - 28f, 32f), $"{i + 1}   {vehicles[i].title}", cardTitle);
+            GUI.Label(new Rect(r.x + 14f, r.y + pic + 54f, cw - 28f, 48f), vehicles[i].description, cardText);
+            if (GUI.Button(r, GUIContent.none, GUIStyle.none)) { Pick(i); return; }
         }
-        if (canResume && GUI.Button(new Rect(x, y, bw, 48), "Keep going   (Esc)", button)) Close();
-        if (GameFlow.Instance && GUI.Button(new Rect(x, canResume ? y + 58f : y, bw, 48), "Main menu", button)) GameFlow.Instance.ShowMenu();
-        GUI.Label(new Rect(0, 865, w, 30), "Click, or press a number", label);
+
+        int buttons = (Current ? 1 : 0) + (canResume ? 1 : 0) + (GameFlow.Instance ? 1 : 0);
+        if (buttons > 0)
+        {
+            const float startWide = 400f, wide = 210f;
+            float total = buttons * wide + (Current ? startWide - wide : 0f) + (buttons - 1) * gap, x = (w - total) / 2f, y = Mathf.Min(top + rows * (ch + gap) + 14f, 800f);
+            if (Current)
+            {
+                if (GUI.Button(new Rect(x, y, startWide, 46), startHere ? "Start: near where I am now   (Tab)" : "Start: first start point   (Tab)", button)) startHere = !startHere;
+                x += startWide + gap;
+            }
+            if (canResume)
+            {
+                if (GUI.Button(new Rect(x, y, wide, 46), "Keep going   (Esc)", button)) { Close(); return; }
+                x += wide + gap;
+            }
+            if (GameFlow.Instance && GUI.Button(new Rect(x, y, wide, 46), "Main menu", button)) GameFlow.Instance.ShowMenu();
+        }
+        GUI.Label(new Rect(0, 865, w, 30), "Click a picture, or press its number", label);
     }
 }

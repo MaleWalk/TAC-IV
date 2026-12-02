@@ -87,6 +87,7 @@ Shader "Custom/Grass"
             #pragma vertex VertLit
             #pragma fragment Frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _REALTIME_GI
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
 
             Varyings VertLit(uint id : SV_VertexID, uint instance : SV_InstanceID)
@@ -101,7 +102,7 @@ Shader "Custom/Grass"
                 float3 n = normalize(i.normalWS), cam = GetCameraPositionWS();
                 float3 sun = _SunColor.rgb * i.shade * NearShadow(i.positionWS);
                 float through = 0.3 * pow(saturate(dot(normalize(i.positionWS - cam), _SunDirection.xyz)), 3);
-                float3 lit = i.color * (sun * (saturate(dot(n, _SunDirection.xyz)) + through) + Ambient(n) + _SunColor.rgb * _SunDirection.y * i.color * 0.12);
+                float3 lit = i.color * (sun * (saturate(dot(n, _SunDirection.xyz)) + through) + AmbientAt(n, i.positionCS.xy) + _SunColor.rgb * _SunDirection.y * i.color * (0.12 * BOUNCE_GUESS));
                 lit *= 1 - 0.3 * _Wetness.x;
                 return half4(ApplyFog(lit, i.positionWS, cam), 1);
             }

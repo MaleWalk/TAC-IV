@@ -6,9 +6,9 @@ using UnityEngine;
 public class StructureMeshes
 {
     public struct Part { public Vector4 unit, offset, normal; }       // unit.w = material, offset.w = share of the roof height
-    public enum Shape { Gable, Flat, Spire, Pylon, Pole, Bridge, Count }
+    public enum Shape { Gable, Flat, Spire, Pylon, Pole, Bridge, Box, BoxShade, Deck, Pillar, Wall, Rail, Lamp, Gantry, Tunnel, NoiseWall, Count }
 
-    const int Wall = 0, Roof = 1, Steel = 2, Wood = 3, Concrete = 4, Tarmac = 5, Insulator = 6, Brick = 7;
+    const int Wall = 0, Roof = 1, Steel = 2, Wood = 3, Concrete = 4, Tarmac = 5, Insulator = 6, Brick = 7, SignFace = 8, Lining = 9, Panel = 10, Light = 11;
 
     readonly List<Part> parts = new List<Part>();
 
@@ -23,6 +23,15 @@ public class StructureMeshes
             case Shape.Pylon: m.Pylon(); break;
             case Shape.Pole: m.Pole(); break;
             case Shape.Bridge: m.Bridge(); break;
+            case Shape.Box: case Shape.BoxShade: m.Walls(); m.PlainRoof(); break;
+            case Shape.Deck: m.Deck(); break;
+            case Shape.Pillar: m.Pillar(); break;
+            case Shape.Wall: m.Barrier(); break;
+            case Shape.Rail: m.Rail(); break;
+            case Shape.Lamp: m.Lamp(); break;
+            case Shape.Gantry: m.Gantry(); break;
+            case Shape.Tunnel: m.Tunnel(); break;
+            case Shape.NoiseWall: m.NoiseWall(); break;
         }
         return m.parts.ToArray();
     }
@@ -179,6 +188,161 @@ public class StructureMeshes
         for (int k = -1; k <= 1; k += 2)
             Box(Insulator, U(0, 0, 0), new Vector3(k * PoleArm - 0.06f, 8.4f, -0.06f), new Vector3(k * PoleArm + 0.06f, PoleTop, 0.06f), 0, 0);
         Box(Insulator, U(0, 0, 0), new Vector3(-0.06f, 9f, -0.06f), new Vector3(0.06f, 9.2f, 0.06f), 0, 0);
+    }
+
+    // --- Parts of real roads ---
+
+    void PlainRoof()
+    {
+        Vector4 o = O(0, 0, 0);
+        Quad(Roof, Vector3.up, U(-1, 1, -1), o, U(-1, 1, 1), o, U(1, 1, 1), o, U(1, 1, -1), o);
+    }
+
+    // Strip along the road: from point a to b of the cross section. x is a share of the half width plus metres.
+    void Strip(int mat, Vector3 n, float ux0, float x0, float y0, float ux1, float x1, float y1, float uy0 = 0, float uy1 = 0) =>
+        Quad(mat, n, U(ux0, uy0, -1), O(x0, y0, 0), U(ux0, uy0, 1), O(x0, y0, 0), U(ux1, uy1, 1), O(x1, y1, 0), U(ux1, uy1, -1), O(x1, y1, 0));
+
+    void Deck()
+    {
+        Strip(Tarmac, Vector3.up, -1, 0, 0, 1, 0, 0);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            Strip(Concrete, new Vector3(s, 0, 0), s, s * 0.1f, 0.12f, s, s * 0.1f, -0.45f);                           // edge
+            Strip(Concrete, Vector3.up, s, 0, 0.12f, s, s * 0.1f, 0.12f);
+            Strip(Concrete, new Vector3(0, -1, 0), s, s * 0.1f, -0.45f, s * 0.62f, 0, -0.75f);                         // wing
+            Strip(Concrete, new Vector3(s, -0.3f, 0), s * 0.62f, 0, -0.75f, s * 0.52f, 0, -1.55f);                     // girder
+        }
+        Strip(Concrete, Vector3.down, -0.52f, 0, -1.55f, 0.52f, 0, -1.55f);
+        for (int s = -1; s <= 1; s += 2)
+            Quad(Concrete, new Vector3(0, 0, s), U(-0.6f, 0, s), O(0, -0.3f, 0), U(0.6f, 0, s), O(0, -0.3f, 0), U(0.52f, 0, s), O(0, -1.55f, 0), U(-0.52f, 0, s), O(0, -1.55f, 0));
+    }
+
+    // Height = from the ground to the underside of the bridge.
+    void Pillar()
+    {
+        Box2(new Vector3(0, 0, 0), new Vector3(0, 1, 0), new Vector3(-1.1f, -2f, -0.8f), new Vector3(1.1f, 0f, 0.8f));
+        Box2(new Vector3(-0.55f, 1, 0), new Vector3(0.55f, 1, 0), new Vector3(-0.3f, -1.3f, -0.95f), new Vector3(0.3f, 0.02f, 0.95f));
+    }
+
+    // Box between two anchors, plus metres.
+    void Box2(Vector3 ua, Vector3 ub, Vector3 a, Vector3 b)
+    {
+        for (int f = 0; f < 6; f++)
+        {
+            int axis = f / 2, s = f % 2, p = (axis + 1) % 3, q = (axis + 2) % 3;
+            Vector3 n = Vector3.zero; n[axis] = s == 0 ? -1 : 1;
+            var u = new Vector4[4]; var o = new Vector4[4];
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 uu = Vector3.zero, oo = Vector3.zero;
+                bool P = k == 1 || k == 2, Q = k >= 2;
+                uu[axis] = s == 0 ? ua[axis] : ub[axis]; oo[axis] = s == 0 ? a[axis] : b[axis];
+                uu[p] = P ? ub[p] : ua[p]; oo[p] = P ? b[p] : a[p];
+                uu[q] = Q ? ub[q] : ua[q]; oo[q] = Q ? b[q] : a[q];
+                u[k] = U(uu.x, uu.y, uu.z); o[k] = O(oo.x, oo.y, oo.z);
+            }
+            Quad(Concrete, n, u[0], o[0], u[1], o[1], u[2], o[2], u[3], o[3]);
+        }
+    }
+
+    // Concrete barrier, wide at the bottom.
+    void Barrier()
+    {
+        for (int s = -1; s <= 1; s += 2)
+        {
+            Strip(Concrete, new Vector3(s, 0.15f, 0), 0, s * 0.30f, -0.5f, 0, s * 0.28f, 0.08f);
+            Strip(Concrete, new Vector3(s, 0.7f, 0), 0, s * 0.28f, 0.08f, 0, s * 0.14f, 0.33f);
+            Strip(Concrete, new Vector3(s, 0.1f, 0), 0, s * 0.14f, 0.33f, 0, s * 0.10f, 0.92f);
+        }
+        Strip(Concrete, Vector3.up, 0, -0.10f, 0.92f, 0, 0.10f, 0.92f);
+    }
+
+    // Steel rail on posts. The road is on the left (-x).
+    void Rail()
+    {
+        Vector3 n = Vector3.left;
+        Strip(Steel, new Vector3(-1, 0.6f, 0), 0, -0.02f, 0.78f, 0, -0.10f, 0.71f);
+        Strip(Steel, new Vector3(-1, -0.6f, 0), 0, -0.10f, 0.71f, 0, -0.03f, 0.62f);
+        Strip(Steel, new Vector3(-1, 0.6f, 0), 0, -0.03f, 0.62f, 0, -0.10f, 0.54f);
+        Strip(Steel, new Vector3(-1, -0.6f, 0), 0, -0.10f, 0.54f, 0, -0.02f, 0.47f);
+        Strip(Steel, Vector3.right, 0, -0.01f, 0.78f, 0, -0.01f, 0.47f);
+        for (int k = 0; k < 8; k++) Box(Steel, U(0, 0, -0.875f + k * 0.25f), new Vector3(0f, -0.8f, -0.06f), new Vector3(0.12f, 0.74f, 0.06f), 0, 0);
+    }
+
+    // Height = of the pole. The arm reaches left, over the road.
+    void Lamp()
+    {
+        Box(Steel, U(0, 0, 0), new Vector3(-0.15f, -1f, -0.15f), new Vector3(0.15f, 0.6f, 0.15f), 0, 0);
+        for (int f = 0; f < 4; f++)
+        {
+            float a = f * Mathf.PI / 2, b = a + Mathf.PI / 2, r0 = 0.11f, r1 = 0.07f;
+            Vector3 p = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)), q = new Vector3(Mathf.Cos(b), 0, Mathf.Sin(b));
+            Quad(Steel, (p + q).normalized, U(0, 0, 0), p * r0, U(0, 0, 0), q * r0, U(0, 1, 0), q * r1, U(0, 1, 0), p * r1);
+        }
+        for (int k = 0; k < 2; k++)
+        {
+            Vector3 w = k == 0 ? new Vector3(0, 0, 0.05f) : new Vector3(0, 0.05f, 0);
+            Vector3 a = new Vector3(0, -0.05f, 0), b = new Vector3(-2.3f, 0.45f, 0);
+            Quad(Steel, k == 0 ? Vector3.up : Vector3.forward, U(0, 1, 0), a - w, U(0, 1, 0), a + w, U(0, 1, 0), b + w, U(0, 1, 0), b - w);
+        }
+        Box(Steel, U(0, 1, 0), new Vector3(-3.0f, 0.42f, -0.16f), new Vector3(-2.2f, 0.54f, 0.16f), 0, 0);
+        Box(Light, U(0, 1, 0), new Vector3(-2.95f, 0.39f, -0.13f), new Vector3(-2.3f, 0.42f, 0.13f), 0, 0);
+    }
+
+    public const float SignWidth = 6.4f, SignTall = 2.0f;
+
+    // Frame over the road. Size x = half the width between the posts; height = underside of the beam.
+    void Gantry()
+    {
+        for (int s = -1; s <= 1; s += 2)
+            for (int z = -1; z <= 1; z += 2)
+                Box(Steel, U(s, 0, 0), new Vector3(-0.12f, -1.5f, z * 0.4f - 0.12f), new Vector3(0.12f, 8.1f, z * 0.4f + 0.12f), 0, 0);
+        for (int z = -1; z <= 1; z += 2)
+            for (int y = 0; y < 2; y++)
+                Quad(Steel, new Vector3(0, 0, z), U(-1, 1, 0), O(0, y * 1.6f, z * 0.4f), U(-1, 1, 0), O(0, y * 1.6f + 0.16f, z * 0.4f), U(1, 1, 0), O(0, y * 1.6f + 0.16f, z * 0.4f), U(1, 1, 0), O(0, y * 1.6f, z * 0.4f));
+        for (int k = -6; k < 6; k++)
+            for (int z = -1; z <= 1; z += 2)
+            {
+                bool up = (k & 1) == 0;
+                Vector4 a = U(k / 6f, 1, 0), b = U((k + 1) / 6f, 1, 0);
+                Vector4 w = O(0.07f, 0, 0), lo = O(0, 0.08f, z * 0.4f), hi = O(0, 1.68f, z * 0.4f);
+                Vector4 p = up ? lo : hi, q = up ? hi : lo;
+                Quad(Steel, new Vector3(0, 0, z), a, p - w, a, p + w, b, q + w, b, q - w);
+            }
+        float x1 = -1.0f, x0 = x1 - SignWidth, y0 = -0.1f, y1 = y0 + SignTall;
+        Vector4 c(float x, float y, float z) => O(x, y, z);
+        Vector4 r = U(1, 1, 0);
+        Quad(SignFace, Vector3.back, r, c(x0, y0, -0.62f), r, c(x0, y1, -0.62f), r, c(x1, y1, -0.62f), r, c(x1, y0, -0.62f));
+        Quad(Steel, Vector3.forward, r, c(x0, y0, -0.58f), r, c(x0, y1, -0.58f), r, c(x1, y1, -0.58f), r, c(x1, y0, -0.58f));
+    }
+
+    // Tube: road, walls, arched roof, and a concrete shell outside.
+    void Tunnel()
+    {
+        Strip(Tarmac, Vector3.up, -1, 0, 0, 1, 0, 0);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            Strip(Lining, new Vector3(-s, 0, 0), s, 0, -0.1f, s, 0, 3.4f);
+            Strip(Lining, new Vector3(-s, -0.8f, 0), s, 0, 3.4f, s * 0.72f, 0, 4.6f);
+            Strip(Lining, new Vector3(-s * 0.2f, -1, 0), s * 0.72f, 0, 4.6f, 0, 0, 5.1f);
+            Strip(Concrete, new Vector3(s, 0, 0), s, s * 0.5f, -1.5f, s, s * 0.5f, 5.4f);
+            Strip(Concrete, Vector3.up, s, s * 0.5f, 5.4f, 0, 0, 5.4f);
+            for (int z = -1; z <= 1; z += 2)                                  // rim at the ends
+            {
+                Vector3 n = new Vector3(0, 0, z);
+                Quad(Concrete, n, U(s, 0, z), O(0, -1, 0), U(s, 0, z), O(0, 3.4f, 0), U(s, 0, z), O(s * 0.5f, 3.4f, 0), U(s, 0, z), O(s * 0.5f, -1, 0));
+                Quad(Concrete, n, U(s, 0, z), O(0, 3.4f, 0), U(s * 0.72f, 0, z), O(0, 4.6f, 0), U(s * 0.72f, 0, z), O(0, 5.4f, 0), U(s, 0, z), O(s * 0.5f, 5.4f, 0));
+                Quad(Concrete, n, U(s, 0, z), O(0, 3.4f, 0), U(s, 0, z), O(s * 0.5f, 5.4f, 0), U(s, 0, z), O(s * 0.5f, 3.4f, 0), U(s, 0, z), O(0, 3.4f, 0));
+                Quad(Concrete, n, U(s * 0.72f, 0, z), O(0, 4.6f, 0), U(0, 0, z), O(0, 5.1f, 0), U(0, 0, z), O(0, 5.4f, 0), U(s * 0.72f, 0, z), O(0, 5.4f, 0));
+            }
+        }
+        Strip(Concrete, Vector3.down, -1, -0.5f, -1.5f, 1, 0.5f, -1.5f);
+    }
+
+    void NoiseWall()
+    {
+        for (int s = -1; s <= 1; s += 2) Strip(Panel, new Vector3(s, 0, 0), 0, s * 0.05f, 0, 0, s * 0.05f, 0, 0, 1);
+        Strip(Steel, Vector3.up, 0, -0.05f, 0, 0, 0.05f, 0, 1, 1);
     }
 
     // One piece of bridge. Size x = half width of the deck, size z = half length.

@@ -52,6 +52,12 @@ public static class CombatSceneSetup
         grass.material = Mat("Assets/Terrain/Grass.mat", "Custom/Grass");
         grass.placer = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Terrain/Shaders/GrassPlace.compute");
 
+        var gi = new GameObject("Realtime GI").AddComponent<RealtimeGI>();
+        gi.cam = cam;
+        gi.shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Terrain/Shaders/RealtimeGI.compute");
+        foreach (var a in AssetDatabase.LoadAllAssetsAtPath("Assets/Settings/PC_Renderer.asset"))
+            if (a is UnityEngine.Rendering.Universal.ScriptableRendererFeature f && f.name == "ScreenSpaceAmbientOcclusion") gi.darkCorners = f;
+
         RenderSettings.skybox = Mat("Assets/Terrain/Sky.mat", "Custom/Sky");
         var weather = new GameObject("Weather").AddComponent<WorldWeather>();
         weather.cam = cam;
@@ -120,6 +126,7 @@ public static class CombatSceneSetup
         var roof = MakeTurret(truck.transform, "Roof gun", new Vector3(0, 1.25f, -0.1f), VehicleModels.Shape.TruckMount, VehicleModels.Shape.TruckGun, new Vector3(0, 0.16f, 0.1f), 1.55f, army, glass, dark);
         roof.turnSpeed = 130f; roof.liftSpeed = 90f; roof.lowest = -12f; roof.highest = 65f;
         truck.GetComponent<VehicleGun>().turret = roof;
+        roof.ammo = Part(roof.barrel, "Ammunition box", VehicleModels.Shape.TruckAmmo, new Vector3(0.18f, 0, 0), army, glass, dark);
         sport.maxHealth = 300f;
         Arm(tank, VehicleGun.Kind.TankGun, Vector3.zero, false, 2600f);
         tank.armour = 60f;
@@ -138,6 +145,7 @@ public static class CombatSceneSetup
         close.turnSpeed = 110f; close.liftSpeed = 90f; close.lowest = -15f; close.highest = 80f; close.middle = 180f; close.arc = 140f;
         var warGun = frigate.GetComponent<VehicleGun>();
         warGun.turret = main;
+        close.spin = Part(close.barrel, "Barrels", VehicleModels.Shape.CloseBarrels, Vector3.zero, grey, glass, dark);
         warGun.second = close;
         var soldier = new GameObject("Soldier").AddComponent<Soldier>();
         Describe(soldier, "Soldier", "On foot, with four weapons. Friends help you fight enemy squads", 4, 1.8f, Vector3.zero);
@@ -158,6 +166,7 @@ public static class CombatSceneSetup
         var select = new GameObject("Vehicle Select").AddComponent<VehicleSelect>();
         select.vehicles = new Vehicle[] { aircraft, truck, sport, patrol, frigate, soldier, tank };
         select.chase = chase;
+        select.iconMaterial = Mat("Assets/Vehicles/VehicleIcon.mat", "Hidden/Custom/VehicleIcon");
         var hud = new GameObject("HUD").AddComponent<VehicleHud>();
         hud.gameObject.AddComponent<WeatherMenu>();
 
@@ -285,6 +294,15 @@ public static class CombatSceneSetup
         t.barrel = b.transform;
         t.barrelLength = length;
         return t;
+    }
+
+    static Transform Part(Transform parent, string name, VehicleModels.Shape shape, Vector3 at, params Material[] mats)
+    {
+        var g = New(name, mats);
+        g.AddComponent<VehicleModels>().shape = shape;
+        g.transform.SetParent(parent, false);
+        g.transform.localPosition = at;
+        return g.transform;
     }
 
     static Car MakeCar(string name, VehicleModels.Shape shape, Material paint, Material glass, Material dark)

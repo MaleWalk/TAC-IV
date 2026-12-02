@@ -1,0 +1,216 @@
+// Realtime bounced light. Half size: each pixel sends out rays, sees what they hit, and picks up its colour from the last picture.
+// Rays that hit nothing see the sky. Then: mix with earlier pictures, smooth, and bring up to full size.
+#pragma kernel Trace
+#pragma kernel Mix
+#pragma kernel Smooth
+#pragma kernel Grow
+#pragma kernel History
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+Texture2D<float> _Depth;
+Texture2D<float4> _Color, _In, _Old;
+Texture2D<float> _OldDepth;
+RWTexture2D<float4> _Out;
+RWTexture2D<float> _OutDepth;
+RWTexture2D<float4> _Full, _Irradiance;
+
+float4x4 _IVP, _VP, _OldVP, _Proj, _ViewM;
+float4 _Size;            // half size w, h, 1/w, 1/h
+float4 _FullSize;
+float4 _Lens;            // tan of half the view angles x, y; frame number; 1 = old pictures can be used
+float4 _Opts;            // furthest ray metres, rays per pixel, smoothing step, bounce strength
+float4 _Top, _Bottom;    // sky light from above and below
+
+#define SAMPLER_GI sampler_LinearClamp
+
+float Eye(float raw) { return LinearEyeDepth(raw, _ZBufferParams); }
+bool Sky(float raw) { return raw <= 1e-7; }               // depth is stored backwards: 0 = far
+
+// Position as seen from the camera: x right, y up, z = forward
+float3 ViewPos(float2 uv, float z) { return float3((uv * 2 - 1) * _Lens.xy * z, z); }
+
+int2 FullPixel(int2 p) { return min(p * 2, (int2)_FullSize.xy - 1); }
+float DepthAt(int2 p) { return _Depth[clamp(FullPixel(p), 0, (int2)_FullSize.xy - 1)]; }
+
+float3 NormalAt(int2 p, float2 uv, float z, float3 c)
+{
+    int2 m = (int2)_Size.xy - 1;
+    float zl = Eye(DepthAt(clamp(p - int2(1, 0), 0, m))), zr = Eye(DepthAt(clamp(p + int2(1, 0), 0, m)));
+    float zd = Eye(DepthAt(clamp(p - int2(0, 1), 0, m))), zu = Eye(DepthAt(clamp(p + int2(0, 1), 0, m)));
+    float3 dx = abs(zr - z) < abs(zl - z) ? ViewPos(uv + float2(_Size.z, 0), zr) - c : c - ViewPos(uv - float2(_Size.z, 0), zl);
+    float3 dy = abs(zu - z) < abs(zd - z) ? ViewPos(uv + float2(0, _Size.w), zu) - c : c - ViewPos(uv - float2(0, _Size.w), zd);
+    float3 n = normalize(cross(dy, dx));
+    return dot(n, c) > 0 ? -n : n;
+}
+
+float Grain(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))); }
+
+float2 ToUV(float3 v) { return v.xy / (_Lens.xy * v.z) * 0.5 + 0.5; }
+
+
+[numthreads(8, 8, 1)]
+void Trace(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = id.xy;
+    if (any(p >= (int2)_Size.xy)) return;
+    float raw = DepthAt(p);
+    if (Sky(raw)) { _Out[p] = float4(0, 0, 0, 1); return; }
+    float2 uv = (FullPixel(p) + 0.5) * _FullSize.zw;
+    float z = Eye(raw);
+    float3 c = ViewPos(uv, z);
+    if (z > 1500) { _Out[p] = float4(0, 0, 0, 1); return; }     // too far away to see the difference
+    float3 n = NormalAt(p, uv, z, c);
+    c += n * (0.01 + z * 0.0015);
+    float3 t = normalize(abs(n.y) < 0.9 ? cross(n, float3(0, 1, 0)) : cross(n, float3(1, 0, 0))), b = cross(n, t);
+
+    int rays = (int)_Opts.y;
+    float4 sum = 0;
+    float far = min(_Opts.x, max(4, z * 0.8));
+    for (int i = 0; i < rays; i++)
+    {
+        float2 k = p + 5.588238 * (fmod(_Lens.z, 64) + i * 17);
+        float a = Grain(k) * 6.2831853, r2 = Grain(k + float2(37.3, 91.7));
+        float r = sqrt(r2);
+        float3 d = t * (r * cos(a)) + b * (r * sin(a)) + n * sqrt(1 - r2);
+        const int STEPS = 14;
+        float jitter = Grain(k + float2(113.5, 11.9));
+        float3 found = 0; float seen = 1;
+        for (int s = 0; s < STEPS; s++)
+        {
+            float f = (s + jitter) / STEPS;
+            float len = far * f * f + 0.03 + z * 0.003;          // short steps first
+            float3 q = c + d * len;
+            if (q.z < 0.05) break;
+            float2 u = ToUV(q);
+            if (any(u < 0) || any(u > 1)) break;
+            float there = _Depth[min((int2)(u * _FullSize.xy), (int2)_FullSize.xy - 1)];
+            if (Sky(there)) continue;
+            float zt = Eye(there), gap = q.z - zt;
+            float thick = 0.25 + len * 0.22 + zt * 0.01;
+            if (gap > 0.01 + zt * 0.0015 && gap < thick)
+            {
+                seen = 0;
+                if (_Lens.w > 0)
+                {
+                    // Where this spot was in the last picture
+                    float4 clip = mul(_IVP, float4(u * 2 - 1, there, 1));
+                    float4 old = mul(_OldVP, float4(clip.xyz / clip.w, 1));
+                    float2 ou = old.xy / old.w * 0.5 + 0.5;
+                    if (all(ou > 0) && all(ou < 1))
+                    {
+                        found = _Color.SampleLevel(SAMPLER_GI, ou, 0).rgb;
+                        found *= min(1, 3 / max(max(found.r, max(found.g, found.b)), 1e-3));      // no fireflies
+                    }
+                }
+                break;
+            }
+        }
+        sum += float4(found, seen);
+    }
+    sum /= rays;
+    float fade = 1 - smoothstep(700, 1500, z);
+    sum.rgb *= fade * _Opts.w; sum.a = lerp(1, sum.a, fade * 0.75);      // some light always finds a way round what the camera cannot see
+    _Out[p] = sum;
+}
+
+[numthreads(8, 8, 1)]
+void Mix(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = id.xy;
+    if (any(p >= (int2)_Size.xy)) return;
+    float raw = DepthAt(p);
+    float4 now = _In[p];
+    float2 uv = (FullPixel(p) + 0.5) * _FullSize.zw;
+    float4 result = now;
+    float z = Eye(raw);
+    _OutDepth[p] = Sky(raw) ? 1e6 : z;
+    if (!Sky(raw) && _Lens.w > 0)
+    {
+        float4 w = mul(_IVP, float4(uv * 2 - 1, raw, 1));
+        float4 old = mul(_OldVP, float4(w.xyz / w.w, 1));
+        float2 ou = old.xy / old.w * 0.5 + 0.5;
+        if (all(ou > 0) && all(ou < 1) && old.w > 0)
+        {
+            int2 op = (int2)(ou * _Size.xy);
+            float was = _OldDepth[clamp(op, 0, (int2)_Size.xy - 1)];
+            if (abs(was - old.w) < 0.04 * old.w + 0.05)
+            {
+                float4 h = _Old.SampleLevel(SAMPLER_GI, ou, 0);
+                // Keep the old value near what is around now, so light follows changes
+                float4 m = 0, m2 = 0;
+                for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++)
+                {
+                    float4 v = _In[clamp(p + int2(x, y), 0, (int2)_Size.xy - 1)];
+                    m += v; m2 += v * v;
+                }
+                m /= 25; m2 = sqrt(max(0, m2 / 25 - m * m));
+                h = clamp(h, m - m2 * 1.5 - 0.02, m + m2 * 1.5 + 0.02);
+                result = lerp(h, now, 0.07);
+            }
+        }
+    }
+    _Out[p] = result;
+}
+
+[numthreads(8, 8, 1)]
+void Smooth(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = id.xy;
+    if (any(p >= (int2)_Size.xy)) return;
+    float raw = DepthAt(p);
+    if (Sky(raw)) { _Out[p] = float4(0, 0, 0, 1); return; }
+    float2 uv = (FullPixel(p) + 0.5) * _FullSize.zw;
+    float z = Eye(raw);
+    float3 c = ViewPos(uv, z), n = NormalAt(p, uv, z, c);
+    float4 sum = _In[p]; float weight = 1;
+    int step = (int)_Opts.z;
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++)
+    {
+        if (x == 0 && y == 0) continue;
+        int2 q = p + int2(x, y) * step;
+        if (any(q < 0) || any(q >= (int2)_Size.xy)) continue;
+        float rq = DepthAt(q);
+        if (Sky(rq)) continue;
+        float2 uq = (FullPixel(q) + 0.5) * _FullSize.zw;
+        float3 o = ViewPos(uq, Eye(rq));
+        float off = abs(dot(o - c, n)) / (0.02 + 0.012 * z);      // on the same surface?
+        float w = exp(-off * off) * exp(-(x * x + y * y) * 0.22);
+        sum += _In[q] * w; weight += w;
+    }
+    _Out[p] = sum / weight;
+}
+
+[numthreads(8, 8, 1)]
+void Grow(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = id.xy;
+    if (any(p >= (int2)_FullSize.xy)) return;
+    float raw = _Depth[p];
+    if (Sky(raw)) { _Full[p] = float4(0, 0, 0, 1); _Irradiance[p] = 0; return; }
+    float z = Eye(raw);
+    int2 b = (p - 1) >> 1;
+    float4 sum = 0; float weight = 1e-4;
+    for (int i = 0; i < 4; i++)
+    {
+        int2 q = clamp(b + int2(i & 1, i >> 1), 0, (int2)_Size.xy - 1);
+        float w = 1 / (0.002 * z + 0.005 + abs(Eye(DepthAt(q)) - z));
+        sum += _In[q] * w; weight += w;
+    }
+    sum /= weight;
+    _Full[p] = sum;
+    // For Unity's own materials: all light from around in one number
+    float2 uv = (p + 0.5) * _FullSize.zw;
+    float3 c = ViewPos(uv, z);
+    float3 nv = NormalAt(p >> 1, uv, z, ViewPos((FullPixel(p >> 1) + 0.5) * _FullSize.zw, Eye(DepthAt(p >> 1))));
+    float up = dot(nv, float3(_ViewM[0].y, _ViewM[1].y, -_ViewM[2].y));
+    _Irradiance[p] = float4(lerp(_Bottom.rgb, _Top.rgb, up * 0.5 + 0.5) * sum.a + sum.rgb, 1);
+}
+
+// Half-size copy of the finished picture, for the next frame's rays.
+[numthreads(8, 8, 1)]
+void History(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_Size.xy)) return;
+    float3 c = _Color.SampleLevel(SAMPLER_GI, (id.xy + 0.5) * _Size.zw, 0).rgb;
+    _Out[id.xy] = float4(min(c, 20), 1);
+}

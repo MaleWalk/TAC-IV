@@ -40,11 +40,21 @@ public static class GroundSampler
         if (cache.Count > MaxCached || !cachedFor.Equals(s)) { cache.Clear(); cachedFor = s; }
         double3 p = FloatingOrigin.Instance.ToMap(world);
         const double e = 0.5;
-        if (Towns.BridgeDeck(p.x, p.z, out float deck) && world.y > deck - 1.2f && At(p.x, p.z, s) < deck)
+        if (Towns.Raw.real == 0 && Towns.BridgeDeck(p.x, p.z, out float deck) && world.y > deck - 1.2f && At(p.x, p.z, s) < deck)
         {
             float ex = Towns.BridgeDeck(p.x + e, p.z, out float hx) ? hx - deck : 0f, ez = Towns.BridgeDeck(p.x, p.z + e, out float hz) ? hz - deck : 0f;
             normal = new Vector3(-ex * 2f, 1f, -ez * 2f).normalized;
             return deck;
+        }
+        if (Towns.Raw.real != 0)
+        {
+            float land = At(p.x, p.z, s);
+            if (Towns.Deck(p.x, p.z, world.y, land, out deck))
+            {
+                float ex = Towns.Deck(p.x + e, p.z, world.y, land, out float hx) ? hx - deck : 0f, ez = Towns.Deck(p.x, p.z + e, world.y, land, out float hz) ? hz - deck : 0f;
+                normal = new Vector3(-ex * 2f, 1f, -ez * 2f).normalized;
+                return deck;
+            }
         }
         float dx = At(p.x + e, p.z, s) - At(p.x - e, p.z, s), dz = At(p.x, p.z + e, s) - At(p.x, p.z - e, s);
         normal = new Vector3(-dx, 1f, -dz).normalized;

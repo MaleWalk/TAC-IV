@@ -48,6 +48,7 @@ void Place(uint3 id : SV_DispatchThreadID)
     float steep = 1 - 1 / sqrt(1 + dx * dx + dz * dz);
     float grows = smoothstep(0.12, 0.24, cl.x - _Wetness.y * 0.08) * lerp(0.12, 1, smoothstep(0.22, 0.45, cl.y)) * (1 - smoothstep(0.12, 0.22, steep));
     grows *= lerp(1, smoothstep(2, 6, above), 1);
+    grows *= 1 - 0.85 * smoothstep(0.35, 0.75, BuiltUp(p + _TerrainOrigin.xy));
     float patchy = 0.75 + 0.35 * DetailNoise(p, 16);
     float pick = (h2 & 1023u) / 1023.0;
     if (pick > grows * patchy) return;

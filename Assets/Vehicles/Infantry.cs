@@ -18,7 +18,7 @@ public class Infantry : MonoBehaviour
     Infantry target;
     Vehicle targetVehicle;
     bool seen, crouching;
-    float think, burstUntil, nextBurst, facing, speed, diedAt, sideStep, stuck, detourUntil, detourTurn, seenFor, aimPitch;
+    float think, burstUntil, nextBurst, facing, speed, diedAt, sideStep, stuck, detourUntil, detourTurn, seenFor, aimPitch, rocketUntil, takenOut;
     Vector3 fallDirection;
 
     public void SetUp(int team, int weapon, Battle b, float face)
@@ -91,7 +91,10 @@ public class Infantry : MonoBehaviour
             }
         }
         Move(want, dt);
-        model.Pose(dt, Mathf.Abs(Vector3.Dot(want, transform.right)) > 0.5f ? 2f : speed, crouching, aimPitch);
+        bool launch = rocket != null && (rocketUntil > Time.time || rocket.Progress is > 0f and < 0.9f);
+        if (rocket != null) model.SetWeapon(launch ? 3 : 0);
+        var inHand = launch ? rocket : trigger;
+        model.Pose(dt, Mathf.Abs(Vector3.Dot(want, transform.right)) > 0.5f ? 2f : speed, crouching, aimPitch, inHand.Progress, inHand.SinceShot, inHand.Rounds);
     }
 
     void Turn(Vector3 d, float dt, float rate)
@@ -180,7 +183,15 @@ public class Infantry : MonoBehaviour
         Vector3 at = aim + moving * time + Vector3.up * (0.5f * t.weapon.gravity * time * time);
         float shaky = Mathf.Lerp(2.6f, 1.1f, Mathf.Clamp01(seenFor / 5f)) * (crouching ? 0.8f : 1.2f);
         if (t == rocket) shaky = 1f;
+        if (t == rocket)
+        {
+            if (Time.time > rocketUntil) takenOut = Time.time;
+            rocketUntil = Time.time + 1.2f;
+            if (Time.time < takenOut + 0.6f) return;                     // gets the launcher out first
+        }
+        else if (rocket != null && (Time.time < rocketUntil || rocket.Progress is > 0f and < 0.9f)) return;
         Vector3 muzzle = model.Muzzle;
-        t.Pull(Eye, (at - Eye).normalized, Vector3.zero, team, this, muzzle, shaky);
+        if (t.Pull(Eye, (at - Eye).normalized, Vector3.zero, team, this, muzzle, shaky) > 0 && t != rocket)
+            Guns.Instance.Casing(model.Eject, model.Right * 2.2f + Vector3.up * 1.2f, weaponKind == 2 ? 1.5f : 1f);
     }
 }

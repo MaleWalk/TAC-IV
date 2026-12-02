@@ -15,6 +15,7 @@ public struct TerrainGenSettings
     public float mountainSize;
     public float mountainHeight;
     public float hillHeight;
+    public int map;                // 0 = made-up world, 1 = Taiwan
 
     public static TerrainGenSettings Default => new TerrainGenSettings
     {
@@ -92,6 +93,17 @@ public static class TerrainGen
     // Natural ground before rivers. spacing = distance between samples. Coarse tiles skip bumps too small for them to show.
     public static float BaseHeight(double x, double z, in TerrainGenSettings s, float spacing = 2f)
     {
+        if (s.map == 1)
+        {
+            float real = TaiwanMap.Height(x, z, spacing);
+            if (spacing < 24f && real > s.seaLevel + 3f)
+            {
+                // The data has a point every 32 m. Add small shapes on steep land.
+                float rough = math.saturate((TaiwanMap.Slope(x, z) - 0.06f) * 2f);
+                if (rough > 0f) real += rough * (Fbm(new double2(x, z) / 75.0, Octaves(75f, spacing, 5), 41) * 9f);
+            }
+            return math.clamp(real, 0f, s.heightScale);
+        }
         var p = new double2(x, z);
         double2 w = p / 40000.0;
         p += new double2(Fbm(w, 3, s.seed + 100), Fbm(w + 37.7, 3, s.seed + 200)) * 9000.0;
@@ -112,6 +124,7 @@ public static class TerrainGen
     // x = temperature, y = wetness (about 0..1, at sea level), z = forest patches. North (+z) is colder.
     public static float3 Climate(double x, double z, in TerrainGenSettings s)
     {
+        if (s.map == 1) return TaiwanMap.Climate(x, z);
         var p = new double2(x, z);
         float t = 0.5f + (0.5f - (float)(z / MapSize)) * 0.7f + Fbm(p / 110000.0, 3, s.seed + 700) * 0.6f;
         float m = 0.5f + Fbm(p / 70000.0, 4, s.seed + 800) * 1.1f;
@@ -203,6 +216,6 @@ public struct ClimateJob : IJobParallelFor
     {
         double cell = TerrainGen.MapSize / dim;
         float3 c = TerrainGen.Climate((i % dim + 0.5) * cell, (i / dim + 0.5) * cell, settings);
-        output[i] = new half4(new float4(c, 1f));
+        output[i] = new half4(new float4(c, settings.map == 1 ? 1f - TaiwanMap.Urban((i % dim + 0.5) * cell, (i / dim + 0.5) * cell) : 1f));      // w = not built up
     }
 }

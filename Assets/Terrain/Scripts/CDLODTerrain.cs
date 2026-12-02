@@ -10,7 +10,7 @@ using UnityEngine;
 public class CDLODTerrain : MonoBehaviour
 {
     public const int LeafSize = 64, LodCount = 14, MapSize = LeafSize << (LodCount - 1);
-    const int GridQuads = 64, MaxNodes = 8192, ClimateSize = 2048;
+    const int GridQuads = 64, MaxNodes = 8192;
     const float BoundsPadding = 80f, MorphPortion = 0.7f;
 
     public Camera cam;
@@ -83,6 +83,8 @@ public class CDLODTerrain : MonoBehaviour
         origin.SetStart(startPosition.x, startPosition.y);
 
         Towns.Clear();
+        TaiwanMap.Clear();
+        if (settings.map == 1) yield return TaiwanMap.Load();
         WorldLoader.Say(0.02f, "Shaping mountains and rivers");
         yield return null;
         yield return Rivers.Build(settings, rivers, springSize);      // first: rivers change the ground height
@@ -101,6 +103,7 @@ public class CDLODTerrain : MonoBehaviour
 
     IEnumerator BuildClimate()
     {
+        int ClimateSize = settings.map == 1 ? 4096 : 2048;
         climate = new Texture2D(ClimateSize, ClimateSize, TextureFormat.RGBAHalf, false, true)
         { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
         using (var data = new NativeArray<half4>(ClimateSize * ClimateSize, Allocator.Persistent))
@@ -123,7 +126,8 @@ public class CDLODTerrain : MonoBehaviour
     public float GroundHeight(Vector3 world)
     {
         double3 p = origin.ToMap(world);
-        return TerrainGen.Height(p.x, p.z, settings);
+        float h = TerrainGen.Height(p.x, p.z, settings);
+        return Towns.Deck(p.x, p.z, world.y, h, out float deck) ? deck : h;
     }
 
     // Water height here: the river's if this spot is in a river, otherwise the sea's.
@@ -149,6 +153,7 @@ public class CDLODTerrain : MonoBehaviour
 
         double3 map = origin.ToMap(c);
         Streamer.Tick(map.x, map.z, camHeight, tileRadius);
+        Shader.SetGlobalVector("_Beach", settings.map == 1 ? new Vector4(0.7f, 2.2f) : new Vector4(2f, 7f));
         Shader.SetGlobalTexture("_ClimateMap", climate);
         Shader.SetGlobalVector("_TerrainOrigin", new Vector4(origin.X, origin.Z, 0, 0));
         Shader.SetGlobalVector("_TerrainCam", new Vector4(c.x, camHeight, c.z, firstRange));

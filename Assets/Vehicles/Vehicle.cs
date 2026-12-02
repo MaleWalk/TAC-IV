@@ -5,6 +5,9 @@ using UnityEngine.InputSystem;
 // Anything the player can drive.
 public abstract class Vehicle : MonoBehaviour
 {
+    // Puts everything in place so it can be drawn in the menu before it is ever used.
+    public virtual void BuildForPicture() { }
+
     public const float MsToKnots = 1.943844f, MetresToFeet = 3.28084f, MetresToNm = 1f / 1852f;
 
     [Header("Menu and camera")]

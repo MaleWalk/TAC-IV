@@ -45,7 +45,7 @@ public struct PlantJob : IJob
             if (Towns.RoadEdge(p.x, p.y, true) < 7f || Towns.NearBuilding(p.x, p.y, 3.5f)) continue;
             float h = TerrainGen.Height(p.x, p.y, settings);
             float above = h - settings.seaLevel;
-            if (above < 4f) continue;
+            if (above < 4f || Towns.InCut(p.x, p.y, h)) continue;
             float temp = TerrainGen.Temperature(climate.x, h, settings.seaLevel);
             float forest = TerrainGen.Forest(p, temp, climate.y, climate.z, h, settings.seaLevel);
             float lone = temp > 0.2f ? sparse : 0f;

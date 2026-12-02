@@ -9,6 +9,7 @@ float4 _AmbientTop, _AmbientBottom;
 float4 _FogParams;          // x = distance where everything is gone, y = how high fog reaches up the sky
 float4 _CloudLayer;         // base height, top height, coverage 0..1, thickness
 float4 _CloudMapParams;     // xy offset, z = 1 / size
+float4 _Beach;              // sand ends between these heights above the sea
 float4 _Wetness;            // x wet ground, y snow cover, z lightning flash
 TEXTURE2D(_CloudMap); SAMPLER(sampler_CloudMap);
 
@@ -61,6 +62,20 @@ float CloudShadow(float3 positionWS)
 }
 
 float3 Ambient(float3 n) { return lerp(_AmbientBottom.rgb, _AmbientTop.rgb, n.y * 0.5 + 0.5) * (1 + _Wetness.z * 2); }
+
+// Light from all around, with bounced light from RealtimeGI when it is on.
+#ifdef _REALTIME_GI
+#define BOUNCE_GUESS 0.35      // the real thing replaces most of the guess
+Texture2D<float4> _GITex;
+float3 AmbientAt(float3 n, float2 pixel)
+{
+    float4 g = _GITex[(uint2)pixel];
+    return Ambient(n) * g.a + g.rgb;
+}
+#else
+#define BOUNCE_GUESS 1.0
+float3 AmbientAt(float3 n, float2 pixel) { return Ambient(n); }
+#endif
 
 #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE) || defined(_MAIN_LIGHT_SHADOWS_SCREEN)
 #define HAS_SUN_SHADOWS

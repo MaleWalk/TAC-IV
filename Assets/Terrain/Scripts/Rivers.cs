@@ -22,7 +22,7 @@ public struct RiverData
     public UnsafeList<int> start;    // per grid square: first entry in list. One extra at the end.
     public UnsafeList<int> list;     // segment numbers
     public float sea;
-    public int ready;
+    public int ready, real;
 }
 
 // Finds where water would flow from every spot to the sea, then cuts river valleys along the biggest flows.
@@ -36,6 +36,7 @@ public static class Rivers
     public const float Square = TerrainGen.MapSize / Grid;
     public const float Reach = 420f;                       // how far from the bank a river shapes the land
     public const float BankExtra = 4f;                     // water is drawn this far past the bank, under the ground
+    const float RealReach = 60f;                           // real valleys are already in the data
     const int N = 2048;                                    // flow map, 256 m cells
     const float Cell = TerrainGen.MapSize / N;
     const float MaxCut = 140f;                             // deepest gorge allowed
@@ -74,7 +75,7 @@ public static class Rivers
             float d = DistanceTo(p, s, out float t);
             float half = math.lerp(s.halfA, s.halfB, t), level = math.lerp(s.levelA, s.levelB, t);
             float e = d - half;
-            if (e > Reach) continue;
+            if (e > (r.real != 0 ? RealReach : Reach)) continue;
             if (e < 0f)
             {
                 float m = d / half;
@@ -83,8 +84,8 @@ public static class Rivers
                 continue;
             }
             // Valley sides: gentle by the water, steeper further up, then back to the natural ground.
-            float side = level + 0.10f * e + 0.0016f * e * e;
-            side += math.max(0f, h - side) * math.smoothstep(Reach * 0.55f, Reach, e);
+            float side = r.real != 0 ? level + 0.35f * e + 0.012f * e * e : level + 0.10f * e + 0.0016f * e * e;
+            side += math.max(0f, h - side) * (r.real != 0 ? math.smoothstep(RealReach * 0.4f, RealReach, e) : math.smoothstep(Reach * 0.55f, Reach, e));
             roof = math.min(roof, side);
             // Low bank so water can't hang in the air where the land dips.
             float bank = level + 0.45f * math.smoothstep(0f, BankExtra, e) - 0.35f * math.max(0f, e - 14f);
@@ -253,6 +254,11 @@ public static class Rivers
     {
         Clear();
         if (!enabled) yield break;
+        if (settings.map == 1)
+        {
+            yield return TaiwanMap.ReadRivers((c, p) => Real(settings, c, p));
+            yield break;
+        }
         var height = new NativeArray<float>(N * N, Allocator.Persistent);
         var rain = new NativeArray<float>(N * N, Allocator.Persistent);
         var into = new NativeArray<int>(N * N, Allocator.Persistent);
@@ -437,6 +443,49 @@ public static class Rivers
             }
         }
         Draw = draw;
+        Sort(seaLevel);
+    }
+
+    // Real rivers: chains of points, upstream first. Point = x, z, water height, half width.
+    static void Real(in TerrainGenSettings settings, int[] chains, float4[] p)
+    {
+        ref RiverData r = ref shared.Data;
+        r.real = 1;
+        r.segs = new UnsafeList<RiverSeg>(p.Length, Allocator.Persistent);
+        var draw = new List<DrawInfo>(p.Length);
+        float sea = settings.seaLevel;
+        int f = 0;
+        foreach (int n in chains)
+        {
+            float2 SideAt(int i)
+            {
+                float2 d = math.normalizesafe(p[f + math.min(i + 1, n - 1)].xy - p[f + math.max(i - 1, 0)].xy, new float2(0, 1));
+                return new float2(d.y, -d.x);
+            }
+            float FadeAt(int i) => math.saturate((p[f + i].z - sea - 0.15f) / 0.5f);
+            float SlopeAt(int i)
+            {
+                int a = math.max(i - 2, 0), b = math.min(i + 2, n - 1);
+                return (p[f + a].z - p[f + b].z) / math.max(math.distance(p[f + a].xy, p[f + b].xy), 1f);
+            }
+            float dist = 0f;
+            for (int i = 0; i + 1 < n; i++)
+            {
+                float4 a = p[f + i], b = p[f + i + 1];
+                r.segs.Add(new RiverSeg { a = a.xy, b = b.xy, levelA = a.z, levelB = b.z, halfA = a.w, halfB = b.w });
+                draw.Add(new DrawInfo { sideA = SideAt(i), sideB = SideAt(i + 1), distance = dist % 4096f, fadeA = FadeAt(i), fadeB = FadeAt(i + 1), slopeA = SlopeAt(i), slopeB = SlopeAt(i + 1) });
+                dist += math.distance(a.xy, b.xy);
+            }
+            f += n;
+        }
+        Draw = draw.ToArray();
+        Sort(sea);
+    }
+
+    static void Sort(float seaLevel)
+    {
+        ref RiverData r = ref shared.Data;
+        float around = r.real != 0 ? RealReach : Reach;
 
         // Grid for quick lookup
         var counts = new int[Grid * Grid + 1];
@@ -453,7 +502,7 @@ public static class Rivers
             for (int i = 0; i < r.segs.Length; i++)
             {
                 RiverSeg s = r.segs[i];
-                float pad = Reach + math.max(s.halfA, s.halfB);
+                float pad = around + math.max(s.halfA, s.halfB);
                 int2 lo = math.max((int2)math.floor((math.min(s.a, s.b) - pad) / Square), 0);
                 int2 hi = math.min((int2)math.floor((math.max(s.a, s.b) + pad) / Square), Grid - 1);
                 for (int z = lo.y; z <= hi.y; z++)

@@ -16,20 +16,34 @@ public class GunTurret : MonoBehaviour
 
     public bool OnTarget { get; private set; }
     public bool CanReach { get; private set; } = true;
-    public Vector3 Muzzle => barrel.position + barrel.forward * barrelLength;
-    public Vector3 Forward => barrel.forward;
+    public Transform ammo;                       // a box taken off and put back while reloading
+    public Transform spin;                       // turning barrels
+    [System.NonSerialized] public bool spinning;
+    float load = -1f, loadTilt, spinSpeed, spinAngle;
+    Vector3 ammoRest;
+
+    // Where the gun really points. Lifting the barrel to reload doesn't change it.
+    Quaternion Pointing { get { Begin(); return transform.rotation * Quaternion.Euler(-lift, 0, 0); } }
+    public Vector3 Forward => Pointing * Vector3.forward;
+    public Vector3 OnBarrel(Vector3 p) => transform.TransformPoint(rest) + Pointing * p;
+    public Vector3 Muzzle => OnBarrel(Vector3.forward * barrelLength);
+
+    // progress 0..1 while reloading, otherwise -1. tilt = how far the barrel lifts, degrees.
+    public void Loading(float progress, float tilt) { load = progress; loadTilt = tilt; }
 
     void Begin()
     {
         if (started) return;
         started = true;
         rest = barrel.localPosition;
+        if (ammo) ammoRest = ammo.localPosition;
     }
 
     public void Centre()
     {
         Begin();
-        turn = lift = recoil = 0f;
+        turn = lift = recoil = spinSpeed = 0f;
+        load = -1f;
         Show();
     }
 
@@ -52,7 +66,9 @@ public class GunTurret : MonoBehaviour
         // With a blocked arc it has to go round the open way
         turn = arc >= 180f ? Mathf.MoveTowardsAngle(turn, yawTo, turnSpeed * dt) : Mathf.MoveTowards(turn, yawTo, turnSpeed * dt);
         lift = Mathf.MoveTowards(lift, upTo, liftSpeed * dt);
-        recoil = Mathf.Lerp(recoil, 0f, 1f - Mathf.Exp(-dt * 9f));
+        recoil = Mathf.Lerp(recoil, 0f, 1f - Mathf.Exp(-dt * (recoil > 0.3f ? 4f : 7f)));
+        spinSpeed = Mathf.MoveTowards(spinSpeed, spinning ? 2400f : 0f, dt * 3000f);
+        spinAngle = Mathf.Repeat(spinAngle + spinSpeed * dt, 360f);
         Show();
         OnTarget = CanReach && Mathf.Abs(Mathf.DeltaAngle(turn, yawTo)) < 0.4f && Mathf.Abs(lift - upTo) < 0.4f;
     }
@@ -60,7 +76,18 @@ public class GunTurret : MonoBehaviour
     void Show()
     {
         transform.localRotation = Quaternion.Euler(0, middle + turn, 0);
-        barrel.localRotation = Quaternion.Euler(-lift, 0, 0);
+        float up = load < 0f ? 0f : Mathf.SmoothStep(0f, 1f, load / 0.15f) * Mathf.SmoothStep(0f, 1f, (1f - load) / 0.15f);
+        barrel.localRotation = Quaternion.Euler(-lift - up * loadTilt, 0, 0);
+        if (ammo)
+        {
+            // Off to the side and down, then a full one comes back
+            float off = load < 0f ? 0f : Mathf.SmoothStep(0f, 1f, (load - 0.18f) / 0.2f) * Mathf.SmoothStep(0f, 1f, (0.8f - load) / 0.25f);
+            ammo.localPosition = ammoRest + new Vector3(0.22f, -0.12f, -0.15f) * off;
+            ammo.localRotation = Quaternion.Euler(0, 0, -50f * off);
+            bool see = load < 0.40f || load > 0.50f;
+            if (ammo.gameObject.activeSelf != see) ammo.gameObject.SetActive(see);
+        }
+        if (spin) spin.localRotation = Quaternion.Euler(0, 0, spinAngle);
         barrel.localPosition = rest + barrel.localRotation * Vector3.back * recoil;
     }
 }

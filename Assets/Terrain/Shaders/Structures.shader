@@ -19,6 +19,8 @@ Shader "Custom/Structures"
         struct Item { float3 pos; float2 axis, halfSize; float height, roof, pitch; uint style, seed; };
         StructuredBuffer<Part> _Parts;
         StructuredBuffer<Item> _Items;
+        TEXTURE2D_ARRAY(_SignText); SAMPLER(sampler_SignText);
+        float4 _SignCells;
 
         struct Varyings
         {
@@ -38,7 +40,8 @@ Shader "Custom/Structures"
             Item b = _Items[instance];
             Part v = _Parts[id];
             float3 p = v.unit.xyz * float3(b.halfSize.x, b.height, b.halfSize.y) + v.offset.xyz;
-            p.y += v.offset.w * b.roof + b.pitch * p.z;
+            if (b.style == 10u && b.height > 0) p.y *= b.height;                 // low tunnels
+            p.y += v.offset.w * b.roof * (b.style == 10u ? 0 : 1) + b.pitch * p.z;
             float3 n = v.normal.xyz;
             if (v.unit.w == 1) n = normalize(float3(n.x * b.roof, n.y * b.halfSize.x, n.z * b.roof) + float3(0, 1e-4, 0));
             float2 side = float2(b.axis.y, -b.axis.x);
@@ -69,6 +72,7 @@ Shader "Custom/Structures"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _REALTIME_GI
 
             // Share of a box [lo, hi] covered by a pixel of size px at x
             float Band(float x, float lo, float hi, float px) { return saturate((min(x + px * 0.5, hi) - max(x - px * 0.5, lo)) / px); }
@@ -125,8 +129,8 @@ Shader "Custom/Structures"
                     }
                     else if (style == 2)                               // office: bands or a curtain of glass
                     {
-                        bool curtain = (seed & 1u) == 0;
-                        c = curtain ? SRGB(0.45, 0.47, 0.50) : Blocks[(seed >> 2) % 4u];
+                        bool curtain = (seed & 1u) == 0 || i.size.z > 130;
+                        c = i.size.z > 380 ? SRGB(0.36, 0.52, 0.48) : curtain ? SRGB(0.45, 0.47, 0.50) : Blocks[(seed >> 2) % 4u];
                         float w = width / max(2, round(width / (curtain ? 1.8 : 3.2)));
                         glass = Windows(u + width * 0.5, y, float2(w, 3.4), curtain ? float2(w - 0.16, 2.9) : float2(w - 0.7, 1.9), px);
                         if (y < 4) glass = max(glass, Windows(u + width * 0.5, y, float2(w * 2, 4), float2(w * 2 - 0.4, 3.2), px));
@@ -173,8 +177,35 @@ Shader "Custom/Structures"
                 {
                     c = Tarmac(grain);
                     float halfWidth = i.size.x - 0.6;
-                    c = lerp(c, SRGB(0.82, 0.81, 0.76), RoadLines(i.local.x, halfWidth, i.local.z + i.size.w, px, true));
+                    if ((seed & 0x8000u) != 0)                                                                  // real roads
+                    {
+                        halfWidth = i.size.x - (style == 10 && (seed & 0x400u) != 0 ? 0.9 : 0.5);
+                        c *= 1 - 0.08 * exp(-pow((abs(i.local.x) - halfWidth * 0.5) / 0.9, 2));
+                        float4 l = RealLines(i.local.x, halfWidth, i.local.z + i.size.w, px, seed);
+                        c = lerp(c, l.rgb, l.a);
+                    }
+                    else c = lerp(c, SRGB(0.82, 0.81, 0.76), RoadLines(i.local.x, halfWidth, i.local.z + i.size.w, px, true));
                 }
+                else if (mat == 8)                                                                              // motorway sign
+                {
+                    float2 cell = float2((i.local.x - i.size.x + 7.4) / 6.4, (i.local.y - i.size.z + 0.1) / 2.0);
+                    uint per = (uint)(_SignCells.x * _SignCells.y), k = seed % per;
+                    float2 at = float2(k % (uint)_SignCells.x, (uint)_SignCells.y - 1 - k / (uint)_SignCells.x);
+                    float ink = SAMPLE_TEXTURE2D_ARRAY(_SignText, sampler_SignText, (at + saturate(cell)) / _SignCells.xy, seed / per).r;
+                    c = lerp(SRGB(0.02, 0.40, 0.24), SRGB(0.95, 0.95, 0.95), ink);
+                    metal = 0.2;
+                }
+                else if (mat == 9)                                                                              // inside a tunnel
+                {
+                    c = y < 3.2 ? SRGB(0.82, 0.83, 0.80) * lerp(0.75, 1, smoothstep(0, 1.2, y)) : SRGB(0.42, 0.42, 0.42);
+                    c *= 1 + 0.06 * grain;
+                }
+                else if (mat == 10)                                                                             // noise wall
+                {
+                    float f = frac(i.local.z / 4), frame = 1 - Band(f * 4, 0.12, 4, px);
+                    c = lerp(lerp(SRGB(0.45, 0.55, 0.52), SRGB(0.62, 0.66, 0.66), step(1.2, y)), SRGB(0.40, 0.42, 0.42), frame);
+                }
+                else if (mat == 11) c = SRGB(0.95, 0.94, 0.88);
                 else if (mat == 6) c = SRGB(0.30, 0.22, 0.18);                                                  // insulators
                 else c = SRGB(0.50, 0.33, 0.27);                                                                // brick
 
@@ -186,17 +217,22 @@ Shader "Custom/Structures"
                 float facing = saturate(dot(n, _SunDirection.xyz));
                 float shade = i.shade * CloudShadow(i.positionWS);
                 if (facing > 0) shade *= NearShadow(i.positionWS + n * 0.08);
-                float3 ambient = Ambient(n);
+                float3 ambient = AmbientAt(n, i.positionCS.xy);
                 #ifdef _SCREEN_SPACE_OCCLUSION
                 AmbientOcclusionFactor ao = GetScreenSpaceAmbientOcclusion(GetNormalizedScreenSpaceUV(i.positionCS));
                 ambient *= ao.indirectAmbientOcclusion;
                 #endif
                 float3 sun = _SunColor.rgb * shade;
-                float3 lit = c * (sun * facing + ambient + _SunColor.rgb * _SunDirection.y * 0.05);
+                float3 lit = c * (sun * facing + ambient + _SunColor.rgb * _SunDirection.y * 0.05 * BOUNCE_GUESS);
                 float3 hv = normalize(view + _SunDirection.xyz);
                 float shine = pow(saturate(dot(n, hv)), 80) * facing;
                 lit += sun * shine * (metal + wet * 0.3);
 
+                if (style == 10 && (seed & 0x8400u) == 0x8400u && mat != 4)                                     // lamps in tunnels
+                {
+                    float lamp = Band(abs(i.local.x), i.size.x * 0.72 - 0.35, i.size.x * 0.72 + 0.05, px) * step(4, y) * step(frac((i.local.z + i.size.w) / 6), 0.5);
+                    lit = c * (0.85 + 0.35 * saturate(n.y)) * float3(1, 0.93, 0.80) + lamp * float3(2.2, 2.0, 1.6) * (mat == 9 ? 1 : 0);
+                }
                 if (glass > 0)
                 {
                     float3 r = reflect(-view, n);
