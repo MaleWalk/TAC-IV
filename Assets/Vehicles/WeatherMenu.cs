@@ -1,7 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-// Weather panel. N opens and closes it. Pick with the mouse or the number keys; the game keeps running.
+// Weather and time of day panel. N opens and closes it. Pick with the mouse or the number keys; the game keeps running.
 public class WeatherMenu : MonoBehaviour
 {
     public static bool IsOpen { get; set; }
@@ -37,7 +37,7 @@ public class WeatherMenu : MonoBehaviour
         title ??= new GUIStyle(GUI.skin.label) { fontSize = 24, fontStyle = FontStyle.Bold };
         small ??= new GUIStyle(GUI.skin.label) { fontSize = 15 };
 
-        var box = new Rect(Screen.width / scale - 400f, 320f, 380f, 490f);
+        var box = new Rect(Screen.width / scale - 400f - (MapView.IsOpen ? MapView.Wide + 20f : 0f), MapView.IsOpen ? 20f : 280f, 380f, 590f);
         GUI.color = new Color(0, 0, 0, 0.72f);
         GUI.DrawTexture(box, Texture2D.whiteTexture);
         GUI.color = Color.white;
@@ -55,6 +55,15 @@ public class WeatherMenu : MonoBehaviour
         GUI.backgroundColor = w.changeByItself ? new Color(0.45f, 0.9f, 0.5f) : Color.white;
         if (GUI.Button(new Rect(x, y, 344, 44), $"7   Changes by itself: {(w.changeByItself ? "on" : "off")}", button)) Auto();
         GUI.backgroundColor = Color.white;
+        y += 56f;
+        float hour = WorldWeather.Hour;
+        int minutes = Mathf.RoundToInt(hour * 60f) % 1440;
+        GUI.Label(new Rect(x, y, 344, 34), $"Time of day   {minutes / 60:00}:{minutes % 60:00}", title);
+        WorldWeather.Hour = GUI.HorizontalSlider(new Rect(x, y + 40f, 344, 22), hour, 0f, 24f);
+        GUI.Label(new Rect(x, y + 60f, 344, 24), "Midnight", small);
+        GUI.Label(new Rect(x + 154f, y + 60f, 60, 24), "Noon", small);
+        GUI.Label(new Rect(x + 283f, y + 60f, 70, 24), "Midnight", small);
+        y += 42f;
         GUI.Label(new Rect(x, y + 52f, 344, 28), "Click, or press 1-7.  N or Esc closes.", small);
     }
 }

@@ -32,6 +32,8 @@ public static class Rivers
     class Key { }
     static readonly SharedStatic<RiverData> shared = SharedStatic<RiverData>.GetOrCreate<Key>();
 
+    public static ref RiverData Raw => ref shared.Data;
+
     public const int Grid = 1024;                          // squares of 512 m used to find nearby river pieces
     public const float Square = TerrainGen.MapSize / Grid;
     public const float Reach = 420f;                       // how far from the bank a river shapes the land

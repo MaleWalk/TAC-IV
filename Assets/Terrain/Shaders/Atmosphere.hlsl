@@ -3,6 +3,7 @@
 // Sky, fog, sunlight and shadows shared by every shader here. Values come from WorldWeather.cs.
 
 float4 _SunDirection;       // towards the sun
+float4 _TrueSun;            // towards the real sun, even when it is down (then _SunDirection is the moon). w = night 0..1
 float4 _SunColor;           // includes lightning-free weather dimming
 float4 _SkyTop, _SkyHorizon, _SkyGlow;    // glow = colour around the sun
 float4 _AmbientTop, _AmbientBottom;
@@ -19,7 +20,7 @@ TEXTURE2D(_CloudMap); SAMPLER(sampler_CloudMap);
 float3 SkyColor(float3 d)
 {
     float up = max(d.y, 0);
-    float sun = saturate(dot(d, _SunDirection.xyz));
+    float sun = saturate(dot(d, _TrueSun.xyz));
     float3 low = _SkyHorizon.rgb + _SkyGlow.rgb * (0.35 * pow(sun, 5) + 0.9 * pow(sun, 60));
     float3 c = lerp(_SkyTop.rgb, low, exp(-up / _FogParams.y));
     return c + _SkyGlow.rgb * 0.25 * pow(sun, 300) + _Wetness.z * 0.25;

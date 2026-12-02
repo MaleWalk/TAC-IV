@@ -96,8 +96,8 @@ public class VehicleHud : MonoBehaviour
         string arms = gun ? $"\n{gun.Trigger.weapon.name}  {(gun.Trigger.Reloading ? "reloading..." : $"{gun.Trigger.Rounds} / {gun.Trigger.weapon.magazine}")}" : "";
         var battle = Battle.Instance;
         string fight = battle && battle.on ? $"\nEnemies  {battle.Alive(2)}      Friends  {battle.Alive(1)}      Kills  {battle.Kills}" : "";
-        Label(new Rect(20, 20, 560, 420), text, $"{v.HudText}{arms}\n{(v is Soldier ? "Health" : "Damage left")}  {Mathf.CeilToInt(v.Health / v.maxHealth * 100f)}%{fight}\n{Weather(v)}\nFPS  {fps:0}");
-        Label(new Rect(20, h - 60, w - 40, 50), text, v is Soldier ? $"{v.Controls}    N: weather" : $"{v.Controls}    {(gun ? "Left mouse: fire    G: reload    " : "")}{(gun && gun.HasTwo ? "1: cannon    2: machine gun    " : "")}R: change vehicle    C: driver view    N: weather    {(gun && !gun.straightAhead ? "Mouse: aim    Right mouse: zoom in" : "Right mouse: look")}    Scroll: distance");
+        Label(new Rect(20, 20, 560, 420), text, $"{v.HudText}{arms}\n{(v is Soldier ? "Health" : v.invincible ? "Armour" : "Damage left")}  {(v.invincible ? "Cannot be damaged" : Mathf.CeilToInt(v.Health / v.maxHealth * 100f) + "%")}{fight}\n{Weather(v)}\nFPS  {fps:0}");
+        Label(new Rect(20, h - 60, w - 40, 50), text, v is Soldier ? $"{v.Controls}    M: map    N: weather" : $"{v.Controls}    {(gun ? "Left mouse: fire    G: reload    " : "")}{(gun && gun.HasTwo ? "1: cannon    2: machine gun    " : "")}R: change vehicle    C: driver view    M: map    N: weather    {(gun && !gun.straightAhead ? "Mouse: aim    Right mouse: zoom in" : "Right mouse: look")}    Scroll: distance");
         Friends(scale);
         if (v is Soldier me && me.SinceHurt < 0.6f)
         {
@@ -107,6 +107,7 @@ public class VehicleHud : MonoBehaviour
         }
         if (v.Notice != null) Label(new Rect(w / 2 - 350, 180, 700, 60), big, v.Notice);
 
+        if (MapView.IsOpen) return;              // the bigger map takes its place
         // Map, north up
         const float size = 240f;
         double3 p = FloatingOrigin.Instance.ToMap(v.transform.position);

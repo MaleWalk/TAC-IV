@@ -78,8 +78,10 @@ Shader "Custom/Structures"
             float Band(float x, float lo, float hi, float px) { return saturate((min(x + px * 0.5, hi) - max(x - px * 0.5, lo)) / px); }
 
             // Rows of windows. Returns coverage; far away it turns into an even tint.
+            static float2 WindowCell = 0;      // which window the last call was in
             float Windows(float u, float v, float2 cell, float2 size, float px)
             {
+                WindowCell = floor(float2(u, v) / cell);
                 float2 f = float2(frac(u / cell.x), frac(v / cell.y)) * cell;
                 float2 lo = (cell - size) * 0.5;
                 float sharp = Band(f.x, lo.x, lo.x + size.x, px) * Band(f.y, lo.y, lo.y + size.y, px);
@@ -240,6 +242,19 @@ Shader "Custom/Structures"
                     float room = 0.5 + 0.5 * Rand(seed + (uint)(abs(floor(u / 1.7)) + 31 * abs(floor(y / 3.0))), 7);
                     float3 g = SRGB(0.16, 0.18, 0.21) * room * (ambient + sun * facing * 0.3) + SkyColor(normalize(float3(r.x, abs(r.y) + 0.05, r.z))) * f + sun * shine * 2;
                     lit = lerp(lit, g, glass);
+                }
+                // Night: lights on behind some of the windows, and street lamps glow
+                [branch] if (_TrueSun.w > 0.01)
+                {
+                    if (mat == 0 && glass > 0.01)
+                    {
+                        uint room = seed * 1597334677u + (uint)(WindowCell.x + 500) * 3812015801u + (uint)max(WindowCell.y + 1, 0) * 2912667907u + (onX ? 17u : 0u) + (n.x + n.z > 0 ? 31u : 0u);
+                        room = (room ^ (room >> 15)) * 2246822519u; room ^= room >> 13;
+                        float on = lerp(step(0.6, (room & 1023u) / 1023.0), 0.06 + 0.30 * Rand(seed, 11), smoothstep(0.8, 2.5, px));
+                        float3 tint = lerp(float3(1.0, 0.62, 0.28), float3(0.85, 0.92, 1.0), style == 2 ? 0.6 : step(0.7, (room >> 10 & 1023u) / 1023.0) * 0.8);
+                        lit += tint * glass * on * _TrueSun.w * (style == 3 && y < 3.1 ? 0.9 : 0.45);
+                    }
+                    if (mat == 11) lit += float3(2.6, 2.0, 1.2) * _TrueSun.w;
                 }
                 return half4(ApplyFog(lit, i.positionWS, cam), 1);
             }

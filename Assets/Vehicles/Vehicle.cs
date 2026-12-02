@@ -26,6 +26,8 @@ public abstract class Vehicle : MonoBehaviour
     public float maxHealth = 400f;
     [Tooltip("Hits weaker than this do nothing.")]
     public float armour;
+    [Tooltip("Nothing can damage or sink it.")]
+    public bool invincible;
     public float Health { get; private set; } = 1f;
     public bool Wrecked { get; private set; }
 
@@ -34,7 +36,7 @@ public abstract class Vehicle : MonoBehaviour
 
     public virtual void Hurt(float damage, int fromTeam)
     {
-        if (Wrecked || fromTeam == 1 || damage < armour) return;                // no damage from your own side
+        if (invincible || Wrecked || fromTeam == 1 || damage < armour) return;                // no damage from your own side
         Health -= damage;
         if (Health > 0f) return;
         Health = 0f;

@@ -88,11 +88,17 @@ public static class CombatSceneSetup
         Describe(truck, "Off-road truck", "Strong and steady. Good on hills. Top speed 150 km/h", 8.5f, 2.8f, new Vector3(-0.35f, 0.75f, 0.2f));
         truck.topSpeedKmh = 150f;
 
-        var sport = MakeCar("Sports car", VehicleModels.Shape.SportsCar, Lit("Sports Paint", new Color(0.60f, 0.06f, 0.05f), 0.3f, 0.8f), glass, dark);
-        Describe(sport, "Sports car", "Low and fast. Top speed 260 km/h", 7.5f, 2.2f, new Vector3(-0.3f, 0.5f, 0.0f));
+        var sport = MakeCar("Sports car", VehicleModels.Shape.SportsCar, Lit("Sports Paint", new Color(0.80f, 0.05f, 0.04f), 0.1f, 0.88f), glass, dark);
+        Describe(sport, "Sports car", "Low and fast. Cannot be destroyed. Top speed 260 km/h", 7.5f, 2.2f, new Vector3(-0.3f, 0.5f, 0.0f));
         sport.mass = 1450f; sport.power = 380000f; sport.maxDrive = 14000f; sport.topSpeedKmh = 260f; sport.grip = 1.25f;
-        sport.size = new Vector3(1.9f, 1.0f, 4.4f); sport.springTravel = 0.28f; sport.hubHeight = -0.05f; sport.wheelRadius = 0.36f;
-        foreach (var w in sport.wheels) w.GetComponent<VehicleModels>().wheelRadius = 0.36f;
+        sport.size = new Vector3(1.9f, 1.0f, 4.4f); sport.springTravel = 0.22f; sport.hubHeight = -0.09f; sport.wheelRadius = 0.36f;
+        sport.invincible = true;
+        foreach (var w in sport.wheels) { w.GetComponent<VehicleModels>().wheelRadius = 0.36f; w.GetComponent<VehicleModels>().shape = VehicleModels.Shape.SportWheel; }
+        sport.GetComponent<MeshRenderer>().sharedMaterials = new[]
+        {
+            Lit("Sports Paint", new Color(0.80f, 0.05f, 0.04f), 0.1f, 0.88f), glass, Lit("Sports Dark", new Color(0.035f, 0.035f, 0.038f), 0.2f, 0.45f),
+            Glowing("Front Lamp", new Color(0.9f, 0.92f, 1f), 1.8f), Glowing("Rear Lamp", new Color(0.85f, 0.02f, 0.02f), 1.6f)
+        };
 
         var tankPaint = Lit("Tank Paint", new Color(0.36f, 0.34f, 0.22f), 0.15f, 0.25f);
         var rubber = Lit("Track", new Color(0.09f, 0.09f, 0.085f), 0.3f, 0.2f);
@@ -169,6 +175,7 @@ public static class CombatSceneSetup
         select.iconMaterial = Mat("Assets/Vehicles/VehicleIcon.mat", "Hidden/Custom/VehicleIcon");
         var hud = new GameObject("HUD").AddComponent<VehicleHud>();
         hud.gameObject.AddComponent<WeatherMenu>();
+        hud.gameObject.AddComponent<MapView>();
 
         // Everything except the camera, sun, picture settings and floating origin waits for the loading screen.
         var flow = new GameObject("Main Menu and Loading").AddComponent<GameFlow>();
@@ -357,6 +364,15 @@ public static class CombatSceneSetup
         if (m) return m;
         m = new Material(Shader.Find(shader));
         AssetDatabase.CreateAsset(m, path);
+        return m;
+    }
+
+    static Material Glowing(string name, Color color, float strength)
+    {
+        var m = Lit(name, color, 0f, 0.8f);
+        m.EnableKeyword("_EMISSION");
+        m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+        m.SetColor("_EmissionColor", color * strength);
         return m;
     }
 

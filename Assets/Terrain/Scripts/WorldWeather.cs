@@ -34,6 +34,22 @@ public class WorldWeather : MonoBehaviour
     public CloudRenderer clouds;
     public Material rainMaterial, boltMaterial;
 
+    // Time of day, 0 to 24. Kept when the scene is loaded again.
+    public static float Hour = 9f;
+    public static float Night { get; private set; }      // 0 day .. 1 night
+
+    // Towards the sun, for a place as far north as Taiwan, in February.
+    static Vector3 SunAt(float hour, float tilt)
+    {
+        const float north = 24f * Mathf.Deg2Rad;
+        float t = tilt * Mathf.Deg2Rad, h = (hour - 12f) * 15f * Mathf.Deg2Rad;
+        return new Vector3(-Mathf.Cos(t) * Mathf.Sin(h),
+                           Mathf.Sin(north) * Mathf.Sin(t) + Mathf.Cos(north) * Mathf.Cos(t) * Mathf.Cos(h),
+                           Mathf.Cos(north) * Mathf.Sin(t) - Mathf.Sin(north) * Mathf.Cos(t) * Mathf.Cos(h));
+    }
+
+    static float Rise(float from, float to, float x) { float u = Mathf.Clamp01((x - from) / (to - from)); return u * u * (3f - 2f * u); }
+
     struct State
     {
         public float coverage, cloudBase, cloudTop, thick, fog, fogUp, grey, dark, wind, rough, rain, storm;
@@ -165,20 +181,42 @@ public class WorldWeather : MonoBehaviour
 
         Lightning(dt, c, terrain);
 
-        Vector3 s = -sun.transform.forward;
+        // The sun, and at night a full moon on the other side of the sky. There is only one light, so they take turns while both are off.
+        Vector3 trueSun = SunAt(Hour, -11f), moon = SunAt(Hour + 12f, 11f);
+        float high = Mathf.Asin(trueSun.y) * Mathf.Rad2Deg, moonHigh = Mathf.Asin(moon.y) * Mathf.Rad2Deg;
+        bool moonlit = high < -3f;
+        Vector3 disc = moonlit ? moon : trueSun, s = disc;
+        s.y = Mathf.Max(s.y, 0.035f);                    // a light below the ground makes no sense
+        s = s.normalized;
+        sun.transform.rotation = Quaternion.LookRotation(-s);
+        float day = Rise(-11f, 9f, high), sunUp = Rise(-2f, 9f, high), low = 1f - Rise(2f, 24f, high), moonUp = Rise(-6f, -13f, high) * Rise(0f, 8f, moonHigh);
+        float dusk = Rise(-9f, 0f, high) * (1f - Rise(3f, 17f, high));
+        Night = 1f - Rise(-7f, 3f, high);
         float light = 1f - dark;
-        Color sunColor = new Color(3.0f, 2.75f, 2.45f) * (1f - 0.55f * now.dark * (1f - above));
+        Color sunColor = moonlit ? new Color(0.30f, 0.37f, 0.52f) * moonUp : Color.Lerp(new Color(3.0f, 2.75f, 2.45f), new Color(2.9f, 1.30f, 0.45f), low) * sunUp;
+        sunColor *= 1f - 0.55f * now.dark * (1f - above);
         Color horizon = Color.Lerp(new Color(0.60f, 0.74f, 0.90f), new Color(0.50f, 0.54f, 0.58f), grey) * light;
         Color top = Color.Lerp(new Color(0.09f, 0.23f, 0.56f), new Color(0.34f, 0.37f, 0.41f), grey) * light;
         Color glow = new Color(1.0f, 0.80f, 0.52f) * (0.75f * (1f - grey) * light);
         Color ambTop = Color.Lerp(new Color(0.42f, 0.56f, 0.80f), new Color(0.50f, 0.54f, 0.58f), grey) * Mathf.Lerp(1f, light, 0.8f);
         Color ambBottom = Color.Lerp(new Color(0.20f, 0.19f, 0.15f), new Color(0.17f, 0.17f, 0.16f), grey) * Mathf.Lerp(1f, light, 0.8f);
 
+        // Evening colours, then night
+        horizon = Color.Lerp(new Color(0.020f, 0.028f, 0.048f) * light, horizon * Mathf.Lerp(0.25f, 1f, Rise(-6f, 14f, high)), day);
+        horizon += new Color(0.62f, 0.26f, 0.08f) * (dusk * 0.45f * (1f - grey * 0.9f));
+        top = Color.Lerp(new Color(0.004f, 0.007f, 0.018f) * light, top * Mathf.Lerp(0.3f, 1f, Rise(-6f, 14f, high)), day);
+        glow = Color.Lerp(glow, new Color(1.5f, 0.50f, 0.14f) * ((1f - grey) * light), low) * Rise(-12f, 2f, high);
+        ambTop = Color.Lerp(new Color(0.095f, 0.120f, 0.185f), ambTop * Mathf.Lerp(0.35f, 1f, Rise(-4f, 18f, high)), day);
+        ambBottom = Color.Lerp(new Color(0.045f, 0.050f, 0.062f), ambBottom * Mathf.Lerp(0.3f, 1f, Rise(-4f, 18f, high)), day);
+
         drift += (double3)(float3)(Wind * 1.5f * dt);
         clouds.Apply(drift);
         float coverNow = Cover(clouds.MapValue(CloudAbove(c, s, sea), drift));
         Shader.SetGlobalVector("_SunDirection", s);
         Shader.SetGlobalVector("_SunColor", sunColor);
+        Shader.SetGlobalVector("_TrueSun", new Vector4(trueSun.x, trueSun.y, trueSun.z, Night));
+        Shader.SetGlobalVector("_Disc", new Vector4(disc.x, disc.y, disc.z, moonlit ? 1f : 0f));
+        Shader.SetGlobalVector("_Stars", new Vector4(Night * (1f - grey), Hour / 24f * Mathf.PI * 2f, 0, 0));
         Shader.SetGlobalVector("_SkyTop", top);
         Shader.SetGlobalVector("_SkyHorizon", horizon);
         Shader.SetGlobalVector("_SkyGlow", glow);
@@ -187,19 +225,20 @@ public class WorldWeather : MonoBehaviour
         Shader.SetGlobalVector("_FogParams", new Vector4(FogDistance, up, 0, 0));
         Shader.SetGlobalVector("_CloudLayer", new Vector4(sea + now.cloudBase, sea + now.cloudTop, now.coverage, now.thick));
         Shader.SetGlobalVector("_Wetness", new Vector4(wet, snowCover, flash, 0));
-        if (skyMaterial) skyMaterial.SetVector("_SunDisc", sunColor * (25f * (1f - grey)));
+        if (skyMaterial) skyMaterial.SetVector("_SunDisc", (moonlit ? new Color(0.9f, 0.92f, 1f) * moonUp : sunColor * 25f) * (1f - grey));
 
         // Vehicles use Unity's own light, ambient and fog, so keep those in step. Shade them behind hills and under clouds.
         float shaded = Mathf.Lerp(1f, 0.3f, Mathf.SmoothStep(0, 1, (coverNow - 0.1f) / 0.7f) * (c.y < sea + now.cloudTop ? 1f : 0f));
         sunSeen = Mathf.Lerp(sunSeen, HillHides(c, s, terrain) ? 0.04f : 1f, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 4f));
-        float strongest = sunColor.maxColorComponent;
-        sun.color = sunColor / strongest;
-        sun.intensity = strongest * shaded * sunSeen;
+        float strongest = Mathf.Max(sunColor.maxColorComponent, 1e-4f);
+        // Never quite off: without any light Unity switches to other shader versions, which flashes
+        sun.color = strongest > 0.001f ? sunColor / strongest : Color.white;
+        sun.intensity = Mathf.Max(strongest * shaded * sunSeen, 0.003f);
         RenderSettings.ambientMode = AmbientMode.Trilight;
         RenderSettings.ambientSkyColor = (ambTop * (1f + flash * 2f)).gamma;
         RenderSettings.ambientEquatorColor = ((ambTop + ambBottom) * 0.5f).gamma;
         RenderSettings.ambientGroundColor = ambBottom.gamma;
-        RenderSettings.reflectionIntensity = 0.5f * light;
+        RenderSettings.reflectionIntensity = 0.5f * light * Mathf.Lerp(0.04f, 1f, Rise(-8f, 12f, high));
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Linear;
         RenderSettings.fogStartDistance = FogDistance * 0.15f;

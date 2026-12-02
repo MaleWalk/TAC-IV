@@ -3,14 +3,14 @@ using UnityEngine;
 
 // Simple car and ship shapes built in code. Replace with real models later.
 [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
-public class VehicleModels : MonoBehaviour
+public partial class VehicleModels : MonoBehaviour
 {
-    public enum Shape { Truck, SportsCar, Wheel, PatrolBoat, Frigate, TruckMount, TruckGun, BoatMount, BoatGun, ShipMount, ShipGun, CloseMount, CloseGun, Tank, TankMount, TankGun, TruckAmmo, CloseBarrels }
+    public enum Shape { Truck, SportsCar, Wheel, PatrolBoat, Frigate, TruckMount, TruckGun, BoatMount, BoatGun, ShipMount, ShipGun, CloseMount, CloseGun, Tank, TankMount, TankGun, TruckAmmo, CloseBarrels, SportWheel }
     public Shape shape;
     public float wheelRadius = 0.42f;
 
     readonly List<Vector3> verts = new List<Vector3>();
-    readonly List<int>[] parts = { new List<int>(), new List<int>(), new List<int>() };   // paint, glass, dark
+    readonly List<int>[] parts = { new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>() };   // paint, glass, dark, front lights, rear lights
 
     void Awake()
     {
@@ -19,6 +19,7 @@ public class VehicleModels : MonoBehaviour
             case Shape.Truck: Truck(); break;
             case Shape.SportsCar: SportsCar(); break;
             case Shape.Wheel: Wheel(); break;
+            case Shape.SportWheel: SportWheel(); break;
             case Shape.PatrolBoat: PatrolBoat(); break;
             case Shape.Frigate: Frigate(); break;
             case Shape.TruckMount:
@@ -117,9 +118,9 @@ public class VehicleModels : MonoBehaviour
                 foreach (float z in new[] { 1.25f, 1.7f, 2.1f }) Tube(2, 0.118f, 0.118f, z, z + 0.06f);
                 break;
         }
-        var mesh = new Mesh { name = shape.ToString(), subMeshCount = 3 };
+        var mesh = new Mesh { name = shape.ToString(), subMeshCount = shape == Shape.SportsCar ? 5 : 3 };
         mesh.SetVertices(verts);
-        for (int i = 0; i < 3; i++) mesh.SetTriangles(parts[i], i);
+        for (int i = 0; i < mesh.subMeshCount; i++) mesh.SetTriangles(parts[i], i);
         mesh.RecalculateNormals();
         mesh.RecalculateBounds();
         if (shape == Shape.Tank)                 // so the turret and tracks can be hit too
@@ -199,18 +200,6 @@ public class VehicleModels : MonoBehaviour
         Box(2, 0.14f, 0.05f, 0.25f, -3.72f, -3.58f, x: 0.75f);
         Box(1, 0.10f, 0.14f, 0.28f, 3.0f, 3.3f, x: -0.85f);                              // lamps
         Box(1, 0.10f, 0.14f, 0.28f, 3.0f, 3.3f, x: 0.85f);
-    }
-
-    void SportsCar()
-    {
-        Box(0, 0.95f, -0.28f, 0.12f, -2.15f, 2.2f, 0.90f, -2.1f, 1.9f);
-        Box(0, 0.86f, 0.12f, 0.30f, -2.0f, 1.2f, 0.80f, -1.9f, 0.6f);
-        Box(1, 0.80f, 0.28f, 0.66f, -1.45f, 0.75f, 0.58f, -0.75f, 0.05f);
-        Box(0, 0.58f, 0.66f, 0.69f, -0.78f, 0.06f);
-        Box(0, 0.90f, 0.48f, 0.53f, -2.15f, -1.85f);                                // wing
-        Box(2, 0.05f, 0.25f, 0.48f, -2.05f, -1.92f, x: -0.6f);
-        Box(2, 0.05f, 0.25f, 0.48f, -2.05f, -1.92f, x: 0.6f);
-        Box(2, 0.97f, -0.30f, -0.18f, -2.2f, 2.3f);                                 // dark skirt
     }
 
     void Wheel()

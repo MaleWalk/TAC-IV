@@ -52,6 +52,7 @@ public class GameFlow : MonoBehaviour
 
     static readonly string[] Tips =
     {
+        "Press M for a bigger map. It follows you while you drive.",
         "Press N any time to change the weather.",
         "Turret guns follow your mouse. The circle shows where the gun points now. Green means ready.",
         "Hold the right mouse button to zoom in with turret guns.",
@@ -365,7 +366,7 @@ public class GameFlow : MonoBehaviour
             "<b>Ships</b>\nW/S: engine    A/D: steer    X: stop engines\n\n" +
             "<b>Guns on the truck, tank and ships</b>\nMouse: aim, and the turret follows    Left mouse: fire    Right mouse: zoom in\n\n" +
             "<b>Soldier</b>\nWASD: move    Shift: run    Ctrl: crouch    Space: jump    Left mouse: fire    Right mouse: aim    1-4: weapon    R: reload\n\n" +
-            "<b>Everywhere</b>\nC: change view    N: weather    Scroll: camera distance    Esc: menu (or R, except on foot)", text);
+            "<b>Everywhere</b>\nC: change view    M: map    N: weather and time of day    Scroll: camera distance    Esc: menu (or R, except on foot)", text);
         return y + 470f;
     }
 

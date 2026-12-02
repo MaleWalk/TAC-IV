@@ -83,7 +83,7 @@ public class ChaseCamera : MonoBehaviour
                 float back = Mathf.Exp(-Time.deltaTime * 4f);
                 lookYaw = Mathf.DeltaAngle(0, lookYaw) * back; lookPitch *= back;
             }
-            float scroll = mouse.scroll.ReadValue().y;
+            float scroll = MapView.HasMouse ? 0f : mouse.scroll.ReadValue().y;
             if (scroll != 0) zoom = Mathf.Clamp(zoom * (scroll > 0 ? 0.87f : 1.15f), 0.5f, 10f);
         }
 

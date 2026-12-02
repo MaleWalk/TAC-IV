@@ -92,6 +92,16 @@ public class Car : Vehicle
         Notice = null;
     }
 
+    // Out of deep water, to the nearest road or dry ground.
+    void BackToLand()
+    {
+        var origin = FloatingOrigin.Instance;
+        if (!FindSpawn(origin.ToMap(transform.position), out double3 map, out float heading)) return;
+        transform.position = origin.ToLocal(map);
+        origin.CheckShift();
+        Place(origin.ToLocal(map), heading);
+    }
+
     // For tests, or an AI driver later.
     public void SetControls(float go, float turn, bool brake) { testControl = true; gas = go; steer = turn; handbrake = brake; }
 
@@ -112,6 +122,7 @@ public class Car : Vehicle
         float water = Terrain.WaterLevel(transform.position);
         wet = Mathf.Clamp01((water + 0.3f - transform.position.y) / 1.2f);
         Notice = transform.up.y < 0.3f && Speed < 3f ? "Press F to flip upright" : wet > 0.6f ? "Too deep! Reverse out, or press R" : null;
+        if (invincible && transform.position.y < water - 1.5f) { BackToLand(); return; }
         if (transform.position.y < water - 3f) { VehicleSelect.Instance.Open(tracked ? "Your tank sank." : "Your car sank."); return; }
 
         int steps = Mathf.CeilToInt(dt / 0.004f);

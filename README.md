@@ -19,7 +19,7 @@ Tested on Windows with DirectX 12 and an RTX 3070. VR is not built yet.
 | Car, tank | W/S = go and brake, A/D = steer, Space = handbrake |
 | Ship | W/S = throttle, A/D = rudder, X = stop |
 | Soldier | WASD, mouse, Shift = run, Ctrl = crouch, Space = jump, 1–4 = weapon |
-| All | Left mouse = fire, Right mouse = aim, G = reload (soldier: R), Esc or R = choose vehicle, C = camera, N = weather |
+| All | Left mouse = fire, Right mouse = aim, G = reload (soldier: R), Esc or R = choose vehicle, C = camera, M = map (+ - zoom), N = weather and time of day |
 
 ## Choose a map
 

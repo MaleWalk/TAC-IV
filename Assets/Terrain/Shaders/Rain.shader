@@ -58,7 +58,7 @@ Shader "Custom/Rain"
             half4 Frag(Varyings i) : SV_Target
             {
                 float soft = saturate(1 - dot(i.uv * float2(1, 0.9), i.uv * float2(1, 0.9)));
-                float3 c = _SkyHorizon.rgb * 0.9 + _SunColor.rgb * 0.05 + 0.08 + _Wetness.z;
+                float3 c = _SkyHorizon.rgb * 0.9 + _SunColor.rgb * 0.05 + 0.08 * lerp(1, 0.12, _TrueSun.w) + _Wetness.z;
                 if (_Streak.w > 0.5) c = _AmbientTop.rgb * 1.3 + _SunColor.rgb * 0.25;
                 return half4(c, i.alpha * soft * saturate(_Amount * 2));
             }

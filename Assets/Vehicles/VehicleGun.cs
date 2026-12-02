@@ -75,7 +75,7 @@ public class VehicleGun : MonoBehaviour
         float dt = Time.deltaTime;
         if (dt <= 0f || !Guns.Instance) return;
         var mouse = Mouse.current;
-        bool fire = TestFire || mouse != null && mouse.leftButton.isPressed && !WeatherMenu.IsOpen && !GameFlow.Covering;
+        bool fire = TestFire || mouse != null && mouse.leftButton.isPressed && !WeatherMenu.IsOpen && !MapView.HasMouse && !GameFlow.Covering;
         carrier = vehicle.Velocity;
         Clicks();
         var kb = Keyboard.current;
