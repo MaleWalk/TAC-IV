@@ -1,0 +1,74 @@
+#pragma kernel Cull
+#pragma kernel CullShadow
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "CDLODHeight.hlsl"
+#include "Atmosphere.hlsl"
+
+struct Tree { float3 pos; uint data; };
+struct Cell { float2 offset; int slot; int count; };
+
+StructuredBuffer<Tree> _Pool;
+StructuredBuffer<Cell> _Visible;
+AppendStructuredBuffer<Tree> _Out0, _Out1, _Out2;
+float4 _Planes[6];
+float4 _CamPos;
+float4 _Distances;      // near, middle, far
+
+// One row of groups per visible cell.
+[numthreads(64, 1, 1)]
+void Cull(uint3 id : SV_DispatchThreadID)
+{
+    Cell cell = _Visible[id.y];
+    if ((int)id.x >= cell.count) return;
+    Tree t = _Pool[(uint)cell.slot * 1024u + id.x];
+    t.pos.xz += cell.offset;
+
+    float d = distance(t.pos, _CamPos.xyz);
+    if (d > _Distances.z) return;
+
+    // Draw fewer trees far away. The ground colour under a forest hides it.
+    float keep = lerp(1.0, 0.4, saturate((d - 1500.0) / 2500.0));
+    keep *= saturate((_Distances.z - d) / 1000.0);   // thin out to nothing at the edge
+    if ((t.data >> 24) / 255.0 > keep) return;
+
+    float3 mid = t.pos + float3(0, 10, 0);
+    for (int i = 0; i < 6; i++)
+        if (dot(_Planes[i].xyz, mid) + _Planes[i].w < -18.0) return;
+
+    // Hidden behind a hill?
+    if (d > 500)
+    {
+        float3 top = t.pos + float3(0, 30, 0), from = _CamPos.xyz;
+        for (int j = 1; j < 8; j++)
+        {
+            float3 q = lerp(from, top, j / 8.0);
+            float lod = log2(max(d * j / 8.0, 400) / 400) + 1;
+            if (SampleLevel(q.xz + _TerrainOrigin.xy, (int)lod + 1) - 8 - d * 0.004 > q.y) return;
+        }
+    }
+
+    // Mountain shadow, 0 = lit, packed into spare bits
+    float shade = HillShadow(t.pos + float3(0, 4, 0), 2);
+    t.data |= (uint)((1 - shade) * 31.0 + 0.5) << 3;
+
+    if (d < _Distances.x) _Out0.Append(t);
+    else if (d < _Distances.y) _Out1.Append(t);
+    else _Out2.Append(t);
+}
+
+// Trees that can throw a shadow into view, including ones behind the camera.
+AppendStructuredBuffer<Tree> _Shadow0, _Shadow1;
+float4 _ShadowDistances;   // middle, far
+
+[numthreads(64, 1, 1)]
+void CullShadow(uint3 id : SV_DispatchThreadID)
+{
+    Cell cell = _Visible[id.y];
+    if ((int)id.x >= cell.count) return;
+    Tree t = _Pool[(uint)cell.slot * 1024u + id.x];
+    t.pos.xz += cell.offset;
+    float d = distance(t.pos, _CamPos.xyz);
+    if (d > _ShadowDistances.y) return;
+    if (d < _ShadowDistances.x) _Shadow0.Append(t);
+    else _Shadow1.Append(t);
+}

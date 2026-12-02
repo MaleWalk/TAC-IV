@@ -1,0 +1,87 @@
+#pragma kernel Place
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "CDLODHeight.hlsl"
+#include "Biome.hlsl"
+#include "Atmosphere.hlsl"
+#include "Roads.hlsl"
+
+// Plants grass, ferns and flowers on a grid around the camera. Grid sizes divide 4096, so origin moves do not show.
+struct Tuft { float3 pos; float2 slope; float shade, size; float3 color; uint data; float turn; };   // data: 0 grass, 1 tall grass, 2 fern, 3 flower
+
+AppendStructuredBuffer<Tuft> _Near, _Far;
+float4 _Planes[6];
+float4 _CamPos;
+float4 _Ring;              // spacing, radius, 1 = near ring, density
+
+uint Hash(int2 c)
+{
+    uint h = (uint)c.x * 374761393u + (uint)c.y * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+
+[numthreads(8, 8, 1)]
+void Place(uint3 id : SV_DispatchThreadID)
+{
+    float step = _Ring.x;
+    int2 cell = (int2)floor(_CamPos.xz / step) + (int2)id.xy - 128;
+    int wrap = (int)(4096.0 / step) - 1;
+    uint h = Hash((cell & wrap) + (int)(step * 64));
+    float2 jitter = float2(h & 255u, (h >> 8) & 255u) / 255.0;
+    float roll = ((h >> 16) & 1023u) / 1023.0;
+    uint h2 = Hash((cell & wrap) + 911);
+    float2 p = (cell + jitter) * step;
+    float away = length(p - _CamPos.xz);
+    if (away > _Ring.y || roll > _Ring.w) return;
+
+    float2 map = p + _TerrainOrigin.xy;
+    float y = SampleLevel(map, 0);
+    float3 mid = float3(p.x, y + 0.5, p.y);
+    if (distance(mid, _CamPos.xyz) > _Ring.y) return;
+    for (int i = 0; i < 6; i++) if (dot(_Planes[i].xyz, mid) + _Planes[i].w < -1.2) return;
+
+    float above = y - _SeaLevel;
+    if (above < 3.5) return;
+    float3 cl = SampleClimate(map, y);
+    float dx = (SampleLevel(map + float2(2, 0), 0) - SampleLevel(map - float2(2, 0), 0)) / 4;
+    float dz = (SampleLevel(map + float2(0, 2), 0) - SampleLevel(map - float2(0, 2), 0)) / 4;
+    float steep = 1 - 1 / sqrt(1 + dx * dx + dz * dz);
+    float grows = smoothstep(0.12, 0.24, cl.x - _Wetness.y * 0.08) * lerp(0.12, 1, smoothstep(0.22, 0.45, cl.y)) * (1 - smoothstep(0.12, 0.22, steep));
+    grows *= lerp(1, smoothstep(2, 6, above), 1);
+    float patchy = 0.75 + 0.35 * DetailNoise(p, 16);
+    float pick = (h2 & 1023u) / 1023.0;
+    if (pick > grows * patchy) return;
+
+    // Not on roads
+    uint from, to;
+    if (RoadRange(p, from, to))
+    {
+        float t;
+        for (uint k = from; k < to; k++)
+        {
+            RoadPiece r = _RoadPieces[_RoadList[k]];
+            if (RoadDistance(p, r, t) - r.halfWidth < ((r.kind & 3u) == 1u ? 2.4 : 1.2)) return;
+        }
+    }
+
+    float forest = ForestAmount(p, cl, y);
+    float kindRoll = ((h2 >> 10) & 1023u) / 1023.0;
+    uint kind = 0;
+    if (kindRoll < 0.07 * forest + 0.004) kind = 2;
+    else if (kindRoll > 0.985 && cl.y > 0.3 && DetailNoise(p, 32) > 0.1) kind = 3;
+    else if (DetailNoise(p, 64) > 0.25 && forest < 0.6) kind = 1;
+
+    Tuft g;
+    g.pos = float3(p.x, y + Detail(p, 1) * RoadDetail(p) - 0.02, p.y);
+    g.slope = float2(dx, dz);
+    g.shade = HillShadow(g.pos + float3(0, 0.5, 0), 1);
+    g.size = (0.7 + 0.6 * ((h >> 26) / 63.0)) * saturate((_Ring.y - away) / (_Ring.y * 0.25));
+    g.size *= lerp(0.55, 1, smoothstep(0.2, 0.5, cl.y)) * lerp(1, 0.75, forest);
+    float3 c = GroundColor(cl);
+    c = lerp(c, CanopyColor(cl), forest * 0.65);
+    g.color = c * (0.85 + 0.35 * ((h2 >> 20) & 255u) / 255.0);
+    g.data = kind | ((h2 >> 28) << 8);
+    g.turn = (h2 & 255u) / 255.0 * 6.2832;
+    // fine grain the size of the ground's own
+    if (_Ring.z > 0.5) _Near.Append(g); else _Far.Append(g);
+}
