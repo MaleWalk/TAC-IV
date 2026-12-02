@@ -17,7 +17,8 @@ public class TownRenderer : MonoBehaviour
     const int Shapes = (int)StructureMeshes.Shape.Count;
 
     public Camera cam;
-    public Material material, wireMaterial;
+    public Material material, wireMaterial, lampMaterial;
+    public ComputeShader cullShader;
 
     struct Wire { public float3 a, b; public float sag, radius; }
 
@@ -43,13 +44,32 @@ public class TownRenderer : MonoBehaviour
     NativeArray<TaiwanMap.Sign> signs;
     Texture2DArray signTexture;
     GlobalKeyword tunnelKeyword;
-    static int Room(int shape) => shape == (int)StructureMeshes.Shape.Box ? 131072
+    static int Room(int shape) => shape == (int)StructureMeshes.Shape.Box ? 524288
         : shape == (int)StructureMeshes.Shape.BoxShade || shape == (int)StructureMeshes.Shape.Deck || shape == (int)StructureMeshes.Shape.Wall ? 32768 : MaxItems;
     public int Drawn(StructureMeshes.Shape s) => drawn[(int)s];
     double2 builtAt = double.MaxValue;
     int builtShift = -1;
     bool high;                                   // seen from high up: twice as far, with coarser squares
     float Range => high ? FarRange : NearRange;
+    const float Smallest = 0.0034f, SmallestHigh = 0.0019f, MostRange = 22000f;      // smallest size / distance: lower when high up
+    float CityRange => Mathf.Clamp(WorldWeather.FogDistance, NearRange, MostRange);
+    static float SmallestNow => Mathf.Lerp(Smallest, SmallestHigh, Mathf.InverseLerp(7000f, 13000f, WorldWeather.FogDistance));
+
+    // Street lamps
+    const int MaxLamps = 262144, MaxLampList = 131072;
+    ComputeBuffer lampBuffer, lampStartBuffer, lampListBuffer;
+    readonly List<CityLamp> nearLamps = new List<CityLamp>();
+    readonly Light[] lights = new Light[10];
+    float nextLights;
+    public int LampsDrawn { get; private set; }
+
+    // Buildings picked on the graphics card
+    static readonly StructureMeshes.Shape[] Picked = { StructureMeshes.Shape.Gable, StructureMeshes.Shape.Flat, StructureMeshes.Shape.BoxShade, StructureMeshes.Shape.Box };
+    readonly ComputeBuffer[] seenBuffers = new ComputeBuffer[Shapes];
+    readonly GraphicsBuffer[] seenArgs = new GraphicsBuffer[Shapes];
+    readonly Plane[] planes = new Plane[6];
+    readonly Vector4[] planeVectors = new Vector4[6];
+    Material pickedMaterial;
     float CellSize => high ? 128f : 64f;
 
     public int BuildingsDrawn => drawn[0] + drawn[1] + drawn[2] + Drawn(StructureMeshes.Shape.Box) + Drawn(StructureMeshes.Shape.BoxShade);
@@ -81,6 +101,23 @@ public class TownRenderer : MonoBehaviour
             props[i].SetBuffer("_Parts", meshes[i]);
             props[i].SetBuffer("_Items", itemBuffers[i]);
         }
+        pickedMaterial = new Material(material);
+        pickedMaterial.EnableKeyword("_PICKED");
+        foreach (var shape in Picked)
+        {
+            int i = (int)shape;
+            seenBuffers[i] = new ComputeBuffer(Room(i), 16, ComputeBufferType.Append);
+            seenArgs[i] = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments | GraphicsBuffer.Target.CopyDestination, 1, GraphicsBuffer.IndirectDrawArgs.size);
+            seenArgs[i].SetData(new uint[] { (uint)vertexCount[i], 0, 0, 0 });
+            props[i].SetBuffer("_Seen", seenBuffers[i]);
+        }
+        lampBuffer = new ComputeBuffer(MaxLamps, 16);
+        lampStartBuffer = new ComputeBuffer(CityJob.LampCells * CityJob.LampCells + 1, 4);
+        lampListBuffer = new ComputeBuffer(MaxLampList, 4);
+        Shader.SetGlobalBuffer("_LampLights", lampBuffer);
+        Shader.SetGlobalBuffer("_LampStart", lampStartBuffer);
+        Shader.SetGlobalBuffer("_LampList", lampListBuffer);
+        Shader.SetGlobalVector("_LampWindow", Vector4.zero);
         startBuffer.SetData(start);
         Shader.SetGlobalBuffer("_RoadPieces", pieceBuffer);
         Shader.SetGlobalBuffer("_RoadStart", startBuffer);
@@ -92,6 +129,7 @@ public class TownRenderer : MonoBehaviour
         {
             items = new NativeList<CityItem>(65536, Allocator.Persistent), shapes = new NativeList<byte>(65536, Allocator.Persistent), first = new NativeArray<int>(Shapes + 1, Allocator.Persistent),
             pieces = new NativeList<CityPiece>(65536, Allocator.Persistent), start = new NativeArray<uint>(start.Length, Allocator.Persistent), list = new NativeList<uint>(262144, Allocator.Persistent),
+            lamps = new NativeList<CityLamp>(65536, Allocator.Persistent), lampStart = new NativeArray<uint>(CityJob.LampCells * CityJob.LampCells + 1, Allocator.Persistent), lampList = new NativeList<uint>(32768, Allocator.Persistent),
             tunnels = new NativeReference<int>(Allocator.Persistent), cells = Cells, maxPieces = MaxPieces,
             signs = signs = new NativeArray<TaiwanMap.Sign>(TaiwanMap.Signs ?? System.Array.Empty<TaiwanMap.Sign>(), Allocator.Persistent)
         };
@@ -103,15 +141,19 @@ public class TownRenderer : MonoBehaviour
     void OnDestroy()
     {
         Shader.SetGlobalVector("_RoadWindow", Vector4.zero);
+        Shader.SetGlobalVector("_LampWindow", Vector4.zero);
         Shader.SetKeyword(tunnelKeyword, false);
         job.Complete();
         if (city.items.IsCreated)
         {
             city.items.Dispose(); city.shapes.Dispose(); city.first.Dispose(); city.pieces.Dispose(); city.start.Dispose(); city.list.Dispose(); city.tunnels.Dispose(); signs.Dispose();
+            city.lamps.Dispose(); city.lampStart.Dispose(); city.lampList.Dispose();
         }
         if (signTexture) Destroy(signTexture);
         pieceBuffer?.Release(); startBuffer?.Release(); listBuffer?.Release(); wireBuffer?.Release();
-        for (int i = 0; i < Shapes; i++) { meshes[i]?.Release(); itemBuffers[i]?.Release(); }
+        for (int i = 0; i < Shapes; i++) { meshes[i]?.Release(); itemBuffers[i]?.Release(); seenBuffers[i]?.Release(); seenArgs[i]?.Release(); }
+        lampBuffer?.Release(); lampStartBuffer?.Release(); lampListBuffer?.Release();
+        if (pickedMaterial) Destroy(pickedMaterial);
     }
 
     void LateUpdate()
@@ -132,13 +174,17 @@ public class TownRenderer : MonoBehaviour
         for (int i = 0; i < Shapes; i++)
         {
             if (drawn[i] == 0) continue;
+            bool picked = seenBuffers[i] != null;
+            if (picked) Pick(i, c);
+            if (i == (int)StructureMeshes.Shape.Box) continue;             // too far for shadows
             var rp = new RenderParams(material)
             {
                 worldBounds = new Bounds(c, Vector3.one * 40000f), matProps = props[i],
-                shadowCastingMode = i == (int)StructureMeshes.Shape.Box || i == (int)StructureMeshes.Shape.Tunnel ? ShadowCastingMode.Off : ShadowCastingMode.On, receiveShadows = false
+                shadowCastingMode = i == (int)StructureMeshes.Shape.Tunnel ? ShadowCastingMode.Off : picked ? ShadowCastingMode.ShadowsOnly : ShadowCastingMode.On, receiveShadows = false
             };
             Graphics.RenderPrimitives(rp, MeshTopology.Triangles, vertexCount[i], drawn[i]);
         }
+        DrawLamps(c);
         if (wires.Count == 0) return;
         var wp = new RenderParams(wireMaterial)
         {
@@ -147,6 +193,82 @@ public class TownRenderer : MonoBehaviour
         };
         Graphics.RenderPrimitives(wp, MeshTopology.Triangles, 60, math.min(wires.Count, MaxWires));
     }
+
+    // Draws one kind of building: only what the camera can see.
+    void Pick(int i, Vector3 c)
+    {
+        GeometryUtility.CalculateFrustumPlanes(cam, planes);
+        for (int k = 0; k < 6; k++) planeVectors[k] = new Vector4(planes[k].normal.x, planes[k].normal.y, planes[k].normal.z, planes[k].distance);
+        seenBuffers[i].SetCounterValue(0);
+        cullShader.SetBuffer(0, "_Items", itemBuffers[i]);
+        cullShader.SetBuffer(0, "_Out", seenBuffers[i]);
+        cullShader.SetVectorArray("_Planes", planeVectors);
+        cullShader.SetVector("_CamPos", c);
+        bool real = city.items.IsCreated;
+        cullShader.SetVector("_CityLimits", new Vector4(real ? CityRange : Range, real ? SmallestNow : 0.0016f, drawn[i], 0));
+        int groups = (drawn[i] + 63) / 64;
+        cullShader.Dispatch(0, Mathf.Min(groups, 1024), (groups + 1023) / 1024, 1);
+        GraphicsBuffer.CopyCount(seenBuffers[i], seenArgs[i], 4);
+        var rp = new RenderParams(pickedMaterial)
+        {
+            worldBounds = new Bounds(c, Vector3.one * 60000f), matProps = props[i], shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false
+        };
+        Graphics.RenderPrimitivesIndirect(rp, MeshTopology.Triangles, seenArgs[i]);
+    }
+
+    // The glow of every lamp, and real lights around the vehicle for things drawn by Unity's own shaders.
+    void DrawLamps(Vector3 c)
+    {
+        bool on = WorldWeather.Night > 0.01f && LampsDrawn > 0;
+        if (on)
+            Graphics.RenderPrimitives(new RenderParams(lampMaterial)
+            {
+                worldBounds = new Bounds(c, Vector3.one * 60000f), shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false
+            }, MeshTopology.Triangles, 6, LampsDrawn);
+
+        if (Time.unscaledTime < nextLights) return;
+        nextLights = Time.unscaledTime + 0.15f;
+        var select = VehicleSelect.Instance;
+        Vector3 me = select && select.Current ? select.Current.transform.position : c;
+        for (int k = 0; k < lights.Length; k++)
+        {
+            // The closest lamp that is not used yet
+            int best = -1;
+            float bestAway = 70f * 70f;
+            if (on)
+                for (int i = 0; i < nearLamps.Count; i++)
+                {
+                    float away = ((Vector3)nearLamps[i].pos - me).sqrMagnitude;
+                    if (away < bestAway && (k == 0 || away > lastAway)) { bestAway = away; best = i; }
+                }
+            lastAway = bestAway;
+            if (best < 0)
+            {
+                if (lights[k]) lights[k].enabled = false;
+                if (k > 0) continue;
+                for (int j = 1; j < lights.Length; j++) if (lights[j]) lights[j].enabled = false;
+                return;
+            }
+            if (!lights[k])
+            {
+                lights[k] = new GameObject("Lamp light").AddComponent<Light>();
+                lights[k].transform.SetParent(transform, false);
+                lights[k].type = LightType.Spot;
+                lights[k].spotAngle = 150f; lights[k].innerSpotAngle = 90f;
+                lights[k].range = 32f;
+                lights[k].shadows = LightShadows.None;
+                lights[k].transform.rotation = Quaternion.LookRotation(Vector3.down);
+            }
+            var lamp = nearLamps[best];
+            lights[k].transform.position = lamp.pos;
+            lights[k].color = (lamp.info & 4u) != 0 ? new Color(1f, 0.80f, 0.53f) : new Color(1f, 0.93f, 0.81f);
+            float tall = (lamp.info >> 8 & 255u) * 0.1f;
+            lights[k].intensity = tall * tall * 3f * WorldWeather.Night;
+            lights[k].enabled = true;
+        }
+    }
+
+    float lastAway;
 
     void TickCity(double2 here, FloatingOrigin origin, bool changed)
     {
@@ -161,7 +283,10 @@ public class TownRenderer : MonoBehaviour
         builtAt = here; builtShift = origin.ShiftCount;
         city.settings = CDLODTerrain.Instance.settings;
         city.here = here; city.origin = new double2(origin.X, origin.Z);
-        city.range = Range; city.cellSize = CellSize; city.high = high;
+        city.refresh = (high ? Refresh : Refresh * 0.5f) + 300f; city.smallest = SmallestNow * 0.95f;
+        city.lamps.Clear(); city.lampList.Clear();
+        city.lampCorner = (float2)(math.floor(here / CityJob.LampCell) * CityJob.LampCell - CityJob.LampCells / 2 * CityJob.LampCell - city.origin);
+        city.range = CityRange; city.cellSize = CellSize; city.high = high;
         city.corner = (float2)(math.floor(here / CellSize) * CellSize - Cells / 2 * CellSize - city.origin);
         city.items.Clear(); city.shapes.Clear(); city.pieces.Clear(); city.list.Clear();
         float t = Time.realtimeSinceStartup;
@@ -184,6 +309,21 @@ public class TownRenderer : MonoBehaviour
             if (city.first[i + 1] - a > Room(i)) Debug.LogWarning($"Too many {(StructureMeshes.Shape)i}: {city.first[i + 1] - a}");
             drawn[i] = n;
         }
+        LampsDrawn = math.min(city.lamps.Length, MaxLamps);
+        if (city.lamps.Length > MaxLamps) Debug.LogWarning($"Too many lamps: {city.lamps.Length}");
+        if (LampsDrawn > 0) lampBuffer.SetData(city.lamps.AsArray(), 0, 0, LampsDrawn);
+        bool room = city.lampList.Length <= MaxLampList && city.lamps.Length <= MaxLamps;
+        if (room)
+        {
+            lampStartBuffer.SetData(city.lampStart);
+            if (city.lampList.Length > 0) lampListBuffer.SetData(city.lampList.AsArray(), 0, 0, city.lampList.Length);
+        }
+        else Debug.LogWarning($"Too many lamps in squares: {city.lampList.Length}");
+        Shader.SetGlobalVector("_LampWindow", room ? new Vector4(city.lampCorner.x, city.lampCorner.y, CityJob.LampCells, CityJob.LampCell) : Vector4.zero);
+        nearLamps.Clear();
+        float2 around = (float2)(city.here - city.origin);
+        for (int i = 0; i < LampsDrawn; i++)
+            if (math.distancesq(city.lamps[i].pos.xz, around) < 1100f * 1100f) nearLamps.Add(city.lamps[i]);
         PiecesUsed = city.pieces.Length;
         if (PiecesUsed > 0) pieceBuffer.SetData(city.pieces.AsArray(), 0, 0, PiecesUsed);
         startBuffer.SetData(city.start);

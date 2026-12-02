@@ -14,11 +14,14 @@ Shader "Custom/Structures"
         #include "Biome.hlsl"
         #include "Atmosphere.hlsl"
         #include "Roads.hlsl"
+        #include "Lamps.hlsl"
+        #pragma multi_compile_local _ _PICKED
 
         struct Part { float4 unit, offset, normal; };     // unit.w = material, offset.w = how much of the roof height
         struct Item { float3 pos; float2 axis, halfSize; float height, roof, pitch; uint style, seed; };
         StructuredBuffer<Part> _Parts;
         StructuredBuffer<Item> _Items;
+        StructuredBuffer<float4> _Seen;                   // from CityCull.compute: item number, sun, size, snow
         TEXTURE2D_ARRAY(_SignText); SAMPLER(sampler_SignText);
         float4 _SignCells;
 
@@ -37,7 +40,19 @@ Shader "Custom/Structures"
 
         Varyings Vert(uint id : SV_VertexID, uint instance : SV_InstanceID)
         {
+            #ifdef _PICKED
+            float4 seen = _Seen[instance];
+            Item b = _Items[(uint)seen.x];
+            b.height *= seen.z; b.roof *= seen.z;
+            #else
             Item b = _Items[instance];
+            #endif
+            if (b.style <= 6u || b.style == 9u)          // no two buildings quite the same size, so walls that touch never fight
+            {
+                uint h = b.seed * 2654435761u;
+                b.halfSize += 0.02 + 0.10 * float2(h >> 8 & 255u, h >> 16 & 255u) / 255.0;
+                b.height += 0.30 * (h >> 24) / 255.0;
+            }
             Part v = _Parts[id];
             float3 p = v.unit.xyz * float3(b.halfSize.x, b.height, b.halfSize.y) + v.offset.xyz;
             if (b.style == 10u && b.height > 0) p.y *= b.height;                 // low tunnels
@@ -54,8 +69,13 @@ Shader "Custom/Structures"
             o.positionCS = TransformWorldToHClip(o.positionWS - float3(0, EarthDrop(o.positionWS.xz, _TerrainCam.xz), 0));
             o.size = float4(b.halfSize, b.height, b.roof);
             o.info = uint3((uint)(v.unit.w + 0.5), b.style, b.seed);
+            #ifdef _PICKED
+            o.shade = seen.y;
+            o.snow = seen.w;
+            #else
             o.shade = HillShadow(b.pos + float3(0, max(b.height * 0.6, 3), 0), 1);
             o.snow = 1 - smoothstep(0.3, 0.4, SampleClimate(b.pos.xz + _TerrainOrigin.xy, b.pos.y).x);
+            #endif
             return o;
         }
 
@@ -85,7 +105,7 @@ Shader "Custom/Structures"
                 float2 f = float2(frac(u / cell.x), frac(v / cell.y)) * cell;
                 float2 lo = (cell - size) * 0.5;
                 float sharp = Band(f.x, lo.x, lo.x + size.x, px) * Band(f.y, lo.y, lo.y + size.y, px);
-                return lerp(sharp, size.x * size.y / (cell.x * cell.y), smoothstep(0.6, 1.6, px));
+                return lerp(sharp, size.x * size.y / (cell.x * cell.y), smoothstep(0.3, 1.0, px / min(cell.x, cell.y) * 2.2));
             }
 
             static const float3 HouseWalls[6] = { SRGB(0.86, 0.82, 0.74), SRGB(0.78, 0.70, 0.60), SRGB(0.66, 0.45, 0.36), SRGB(0.82, 0.80, 0.78), SRGB(0.72, 0.74, 0.70), SRGB(0.85, 0.76, 0.58) };
@@ -239,7 +259,7 @@ Shader "Custom/Structures"
                 {
                     float3 r = reflect(-view, n);
                     float f = 0.06 + 0.7 * pow(1 - saturate(dot(n, view)), 4);
-                    float room = 0.5 + 0.5 * Rand(seed + (uint)(abs(floor(u / 1.7)) + 31 * abs(floor(y / 3.0))), 7);
+                    float room = lerp(0.5 + 0.5 * Rand(seed + (uint)(abs(floor(u / 1.7)) + 31 * abs(floor(y / 3.0))), 7), 0.75, smoothstep(0.25, 0.8, px));
                     float3 g = SRGB(0.16, 0.18, 0.21) * room * (ambient + sun * facing * 0.3) + SkyColor(normalize(float3(r.x, abs(r.y) + 0.05, r.z))) * f + sun * shine * 2;
                     lit = lerp(lit, g, glass);
                 }
@@ -250,11 +270,13 @@ Shader "Custom/Structures"
                     {
                         uint room = seed * 1597334677u + (uint)(WindowCell.x + 500) * 3812015801u + (uint)max(WindowCell.y + 1, 0) * 2912667907u + (onX ? 17u : 0u) + (n.x + n.z > 0 ? 31u : 0u);
                         room = (room ^ (room >> 15)) * 2246822519u; room ^= room >> 13;
-                        float on = lerp(step(0.6, (room & 1023u) / 1023.0), 0.06 + 0.30 * Rand(seed, 11), smoothstep(0.8, 2.5, px));
-                        float3 tint = lerp(float3(1.0, 0.62, 0.28), float3(0.85, 0.92, 1.0), style == 2 ? 0.6 : step(0.7, (room >> 10 & 1023u) / 1023.0) * 0.8);
+                        float on = lerp(step(0.6, (room & 1023u) / 1023.0), 0.06 + 0.30 * Rand(seed, 11), smoothstep(0.4, 1.3, px));
+                        float3 tint = lerp(float3(1.0, 0.62, 0.28), float3(0.85, 0.92, 1.0), style == 2 ? 0.6 : lerp(step(0.7, (room >> 10 & 1023u) / 1023.0), 0.3, smoothstep(0.4, 1.3, px)) * 0.8);
                         lit += tint * glass * on * _TrueSun.w * (style == 3 && y < 3.1 ? 0.9 : 0.45);
                     }
-                    if (mat == 11) lit += float3(2.6, 2.0, 1.2) * _TrueSun.w;
+                    lit += c * LampLight(i.positionWS, n);
+                    if (mat == 5 && (seed & 15u) <= 3u) lit += c * float3(1.0, 0.75, 0.48) * (1.0 * LampsFar(i.positionWS));
+                    if (mat == 11) lit += float3(6.0, 4.6, 3.0) * _TrueSun.w;
                 }
                 return half4(ApplyFog(lit, i.positionWS, cam), 1);
             }

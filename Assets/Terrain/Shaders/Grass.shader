@@ -13,6 +13,7 @@ Shader "Custom/Grass"
             #include "CDLODHeight.hlsl"
             #include "Biome.hlsl"
             #include "Atmosphere.hlsl"
+        #include "Lamps.hlsl"
 
             struct Tuft { float3 pos; float2 slope; float shade, size; float3 color; uint data; float turn; };
             StructuredBuffer<Tuft> _Tufts;
@@ -103,6 +104,7 @@ Shader "Custom/Grass"
                 float3 sun = _SunColor.rgb * i.shade * NearShadow(i.positionWS);
                 float through = 0.3 * pow(saturate(dot(normalize(i.positionWS - cam), _SunDirection.xyz)), 3);
                 float3 lit = i.color * (sun * (saturate(dot(n, _SunDirection.xyz)) + through) + AmbientAt(n, i.positionCS.xy) + _SunColor.rgb * _SunDirection.y * i.color * (0.12 * BOUNCE_GUESS));
+                [branch] if (_TrueSun.w > 0.01) lit += i.color * LampLight(i.positionWS, n);
                 lit *= 1 - 0.3 * _Wetness.x;
                 return half4(ApplyFog(lit, i.positionWS, cam), 1);
             }

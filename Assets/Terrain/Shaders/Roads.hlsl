@@ -107,6 +107,8 @@ bool TunnelCut(float3 p)
     return false;
 }
 
+static float RoadIsLit = 0;        // set by PaintRoads: how much of this spot is a road with street lamps
+
 // Paints roads onto ground colour c. px = size of a pixel on the ground, in metres. Returns how much is road.
 float PaintRoads(float2 p, float px, float grain, float snow, inout float3 c)
 {
@@ -161,6 +163,9 @@ float PaintRoads(float2 p, float px, float grain, float snow, inout float3 c)
         tar = lerp(tar, SRGB(0.82, 0.81, 0.76), RoadLines(across, road.halfWidth, along, px, (road.kind & 3u) == 0u && street > 1) * step(4.0, road.halfWidth));
     tar = lerp(tar, SRGB(0.70, 0.74, 0.79), snow * 0.35);
     c = lerp(c, tar, on);
+    uint kind = road.info & 15u;
+    bool town = (road.info & 0x4000u) != 0;
+    if (isReal && (kind == 1u || town && (kind <= 6u || kind == 8u))) RoadIsLit = saturate(0.5 - (best - 2.5) / max(px, 2));
     return on;
 }
 #endif

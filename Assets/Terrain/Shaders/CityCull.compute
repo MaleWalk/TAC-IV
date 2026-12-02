@@ -1,0 +1,47 @@
+#pragma kernel Cull
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "CDLODHeight.hlsl"
+#include "Biome.hlsl"
+#include "Atmosphere.hlsl"
+
+// Picks the buildings that can be seen, every frame. Buildings that are nearly too small to see shrink away instead of vanishing.
+struct Item { float3 pos; float2 axis, halfSize; float height, roof, pitch; uint style, seed; };
+StructuredBuffer<Item> _Items;
+AppendStructuredBuffer<float4> _Out;             // item number, sun 0..1, size 0..1, snow 0..1
+float4 _Planes[6];
+float4 _CamPos;
+float4 _CityLimits;                              // x = how far, y = smallest size / distance, z = number of items
+
+[numthreads(64, 1, 1)]
+void Cull(uint3 id : SV_DispatchThreadID)
+{
+    uint k = id.x + id.y * 64u * 1024u;
+    if (k >= (uint)_CityLimits.z) return;
+    Item b = _Items[k];
+    float tall = b.height + b.roof;
+    float3 mid = b.pos + float3(0, tall * 0.5 - 2, 0);
+    mid.y -= EarthDrop(mid.xz, _CamPos.xz);
+    float radius = length(float3(b.halfSize, tall * 0.5 + 3)) + 1;
+    for (int i = 0; i < 6; i++)
+        if (dot(_Planes[i].xyz, mid) + _Planes[i].w < -radius) return;
+
+    float d = distance(b.pos, _CamPos.xyz), flat = length(b.pos.xz - _CamPos.xz);
+    float size = max(b.height, max(b.halfSize.x, b.halfSize.y) * 1.1);
+    float grow = saturate((size / max(d * _CityLimits.y, 0.01) - 1) * 4) * saturate((_CityLimits.x - flat) / 800);
+    if (grow <= 0) return;
+
+    // Hidden behind a hill?
+    if (d > 1500)
+    {
+        float3 top = b.pos + float3(0, tall + 4, 0), from = _CamPos.xyz;
+        for (int j = 1; j < 8; j++)
+        {
+            float3 q = lerp(from, top, j / 8.0);
+            float lod = log2(max(d * j / 8.0, 400) / 400) + 1;
+            if (SampleLevel(q.xz + _TerrainOrigin.xy, (int)lod + 1) - 12 - d * 0.004 > q.y) return;
+        }
+    }
+    float shade = HillShadow(b.pos + float3(0, max(b.height * 0.6, 3), 0), d > 3000 ? 3 : 1);
+    float snow = 1 - smoothstep(0.3, 0.4, SampleClimate(b.pos.xz + _TerrainOrigin.xy, b.pos.y).x);
+    _Out.Append(float4(k, shade, grow, snow));
+}

@@ -31,22 +31,21 @@ public class TankTracks : MonoBehaviour
             g.GetComponent<MeshFilter>().sharedMesh = mesh[s];
             g.GetComponent<MeshRenderer>().sharedMaterial = rubber;
             for (int i = 0; i < RoadWheels; i++) wheels[s * RoadWheels + i] = Wheel(WheelSize - 0.03f);
-            for (int i = 0; i < 2; i++) ends[s * 2 + i] = Wheel(EndSize - 0.03f);
+            for (int i = 0; i < 2; i++) ends[s * 2 + i] = Wheel(EndSize - 0.03f, i == 0 ? VehicleModels.Shape.TankWheel : VehicleModels.Shape.Sprocket);
         }
     }
 
     void OnDestroy() { foreach (var m in mesh) if (m) Destroy(m); }
 
-    Transform Wheel(float radius)
+    Transform Wheel(float radius, VehicleModels.Shape shape = VehicleModels.Shape.TankWheel)
     {
         var g = new GameObject("Road wheel", typeof(MeshFilter), typeof(MeshRenderer));
         g.SetActive(false);                             // so the shape is set before it is built
         g.transform.SetParent(transform, false);
         g.GetComponent<MeshRenderer>().sharedMaterials = new[] { metal, metal, rubber };
         var m = g.AddComponent<VehicleModels>();
-        m.shape = VehicleModels.Shape.Wheel;
+        m.shape = shape;
         m.wheelRadius = radius;
-        g.transform.localScale = new Vector3(1.6f, 1f, 1f);
         g.SetActive(true);
         return g.transform;
     }
@@ -113,7 +112,7 @@ public class TankTracks : MonoBehaviour
             float a = Mathf.Repeat(start + k * pitch, total);
             Vector2 p = Point(a), q = Point(Mathf.Repeat(a + pitch * 0.86f, total));
             Vector2 d = (q - p).normalized, n = new Vector2(d.y, -d.x);        // n points out of the loop
-            Link(cx, p, q, n, k % 2 == 0 ? Thick : Thick * 0.5f);
+            Link(cx, p, q, n, k % 2 == 0 ? Thick - 0.018f : Thick - 0.026f);
         }
         m.Clear();
         m.SetVertices(verts);
@@ -137,6 +136,20 @@ public class TankTracks : MonoBehaviour
         Quad(V(-1, pi), V(-1, qi), V(1, qi), V(1, pi));        // inside
         Quad(V(-1, po), V(-1, qo), V(-1, qi), V(-1, pi));      // ends
         Quad(V(1, po), V(1, pi), V(1, qi), V(1, qo));
+        // Rubber pads outside, and a guide tooth between the wheels inside
+        Vector2 d = q - p, a = p + d * 0.2f + n * t, b = p + d * 0.8f + n * t, g0 = p + d * 0.25f - n * 0.02f, g1 = p + d * 0.75f - n * 0.02f, g = p + d * 0.5f - n * 0.085f;
+        for (int k = 0; k < 2; k++)
+        {
+            float s0 = k == 0 ? -0.92f : 0.08f, s1 = s0 + 0.84f;
+            Vector2 a1 = a + n * 0.018f, b1 = b + n * 0.018f;
+            Quad(V(s0, a1), V(s1, a1), V(s1, b1), V(s0, b1));
+            Quad(V(s0, a), V(s1, a), V(s1, a1), V(s0, a1));
+            Quad(V(s0, b1), V(s1, b1), V(s1, b), V(s0, b));
+        }
+        Quad(V(-0.12f, g0), V(-0.06f, g), V(0.06f, g), V(0.12f, g0));
+        Quad(V(-0.12f, g1), V(0.12f, g1), V(0.06f, g), V(-0.06f, g));
+        Quad(V(-0.12f, g0), V(-0.12f, g1), V(-0.06f, g), V(-0.06f, g));
+        Quad(V(0.12f, g0), V(0.06f, g), V(0.06f, g), V(0.12f, g1));
         Quad(V(-1, po), V(-1, pi), V(1, pi), V(1, po));
         Quad(V(-1, qo), V(1, qo), V(1, qi), V(-1, qi));
     }

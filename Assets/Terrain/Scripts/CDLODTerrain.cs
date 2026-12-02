@@ -17,10 +17,10 @@ public class CDLODTerrain : MonoBehaviour
     public Material material;
     public TerrainGenSettings settings = TerrainGenSettings.Default;
     [Tooltip("Distance where the finest detail ends. Doubles for each level.")]
-    public float firstRange = 400f;
+    public float firstRange = 560f;
     public int tileSlots = 512;
-    public int maxTileJobs = 8;
-    public int maxUploadsPerFrame = 4;
+    public int maxTileJobs = 12;
+    public int maxUploadsPerFrame = 6;
     [Tooltip("Map position placed at the Unity origin on start, in metres.")]
     public Vector2 startPosition = new Vector2(MapSize / 2, MapSize / 2);
 

@@ -12,6 +12,7 @@ Shader "Custom/Trees"
         #include "CDLODHeight.hlsl"
         #include "Biome.hlsl"
         #include "Atmosphere.hlsl"
+        #include "Lamps.hlsl"
 
         struct Tree { float3 pos; uint data; };
         struct TreeVert { float4 pos, normal; };
@@ -112,6 +113,7 @@ Shader "Custom/Trees"
                 i.color *= 1 + 0.22 * speck * i.leaf;
                 float3 c = lerp(i.color, SRGB(0.9, 0.93, 0.96), _Wetness.y * 0.7 * saturate(n.y) * i.snow);
                 float3 lit = c * (sun * (wrapped + through) + ambient);
+                [branch] if (_TrueSun.w > 0.01) lit += c * LampLight(i.positionWS, n);
                 return half4(ApplyFog(lit, i.positionWS, cam), 1);
             }
             ENDHLSL

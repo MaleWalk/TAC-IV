@@ -602,10 +602,9 @@ public class ArmModel
         this.lowerLength = lowerLength;
         if (!limb)
         {
-            var s = new ShapeMaker(1);
-            s.Tube(0, 0, 0, -0.06f, 0.45f, 0.40f, 0.56f, 14);
-            s.Tube(0, 0, 0, 0.45f, 1.0f, 0.56f, 0.44f, 14);
-            limb = s.Finish("Arm");
+            var s = new MeshMaker();
+            s.Lathe(0, Vector3.zero, Vector3.forward, 16, -0.09f, 0.0f, -0.085f, 0.20f, -0.06f, 0.36f, 0f, 0.47f, 0.10f, 0.50f, 0.22f, 0.54f, 0.30f, 0.51f, 0.36f, 0.55f, 0.44f, 0.52f, 0.50f, 0.56f, 0.60f, 0.52f, 0.66f, 0.55f, 0.74f, 0.49f, 0.80f, 0.51f, 0.90f, 0.45f, 0.96f, 0.46f, 1.02f, 0.43f, 1.05f, 0.30f, 1.06f, 0f);
+            limb = s.Finish("Arm", 1, 60f);
             rightHand = Hand(1f);
             leftHand = Hand(-1f);
         }

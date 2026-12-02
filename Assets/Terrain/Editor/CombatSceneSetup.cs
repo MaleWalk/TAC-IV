@@ -17,8 +17,9 @@ public static class CombatSceneSetup
         cam.farClipPlane = 90000f;
         var camData = cam.GetUniversalAdditionalCameraData();
         camData.renderPostProcessing = true;
-        camData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+        camData.antialiasing = AntialiasingMode.TemporalAntiAliasing;
         camData.antialiasingQuality = AntialiasingQuality.High;
+        camData.taaSettings.quality = TemporalAAQuality.High;          // also keeps far buildings from flickering
         var sun = GameObject.Find("Directional Light").GetComponent<Light>();
         sun.transform.rotation = Quaternion.Euler(34, -50, 0);
         sun.shadows = LightShadows.Soft;
@@ -45,6 +46,8 @@ public static class CombatSceneSetup
         var towns = new GameObject("Towns and Roads").AddComponent<TownRenderer>();
         towns.cam = cam;
         towns.material = Mat("Assets/Terrain/Structures.mat", "Custom/Structures");
+        towns.lampMaterial = Mat("Assets/Terrain/Lamps.mat", "Custom/Lamps");
+        towns.cullShader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Terrain/Shaders/CityCull.compute");
         towns.wireMaterial = Mat("Assets/Terrain/Wires.mat", "Custom/Wires");
 
         var grass = new GameObject("Grass").AddComponent<GrassRenderer>();
@@ -79,12 +82,21 @@ public static class CombatSceneSetup
         var glass = Lit("Glass", new Color(0.08f, 0.09f, 0.10f), 0.6f, 0.9f);
         var dark = Lit("Engine", new Color(0.12f, 0.11f, 0.10f), 0.8f, 0.4f);
 
-        var jet = New("Aircraft", Lit("Body", new Color(0.50f, 0.53f, 0.56f), 0.3f, 0.35f), glass, dark);
+        var frontLamp = Glowing("Front Lamp", new Color(0.9f, 0.92f, 1f), 1.8f);
+        var rearLamp = Glowing("Rear Lamp", new Color(0.85f, 0.02f, 0.02f), 1.6f);
+        var black = Lit("Black Parts", new Color(0.045f, 0.045f, 0.045f), 0.1f, 0.3f);
+        var gunMetal = Lit("Gun Metal", new Color(0.11f, 0.115f, 0.12f), 0.5f, 0.45f);
+
+        var jet = New("Aircraft", Lit("Body", new Color(0.50f, 0.53f, 0.56f), 0.3f, 0.35f), glass, dark,
+            Lit("Dark Body", new Color(0.30f, 0.32f, 0.35f), 0.2f, 0.35f), Lit("Missile", new Color(0.72f, 0.73f, 0.73f), 0.1f, 0.4f), Glowing("Engine Glow", new Color(1f, 0.42f, 0.12f), 2.2f));
         jet.AddComponent<AircraftModel>();
         var aircraft = jet.AddComponent<SimpleAircraft>();
         Describe(aircraft, "Fighter jet", "Fly anywhere. Fastest way to see the world", 24, 5, new Vector3(0, 1.25f, 4.2f));
 
-        var truck = MakeCar("Off-road truck", VehicleModels.Shape.Truck, Lit("Truck Paint", new Color(0.30f, 0.34f, 0.22f), 0.1f, 0.4f), glass, dark);
+        var truckMats = new[] { Lit("Truck Paint", new Color(0.30f, 0.34f, 0.22f), 0.1f, 0.4f), glass, black, frontLamp, rearLamp, Lit("Canvas", new Color(0.34f, 0.29f, 0.19f), 0f, 0.15f) };
+        var truck = MakeCar("Off-road truck", VehicleModels.Shape.Truck, truckMats[0], glass, dark);
+        truck.GetComponent<MeshRenderer>().sharedMaterials = truckMats;
+        foreach (var w in truck.wheels) w.GetComponent<MeshRenderer>().sharedMaterials = new[] { Lit("Truck Rim", new Color(0.20f, 0.22f, 0.15f), 0.3f, 0.35f), glass, black };
         Describe(truck, "Off-road truck", "Strong and steady. Good on hills. Top speed 150 km/h", 8.5f, 2.8f, new Vector3(-0.35f, 0.75f, 0.2f));
         truck.topSpeedKmh = 150f;
 
@@ -97,12 +109,13 @@ public static class CombatSceneSetup
         sport.GetComponent<MeshRenderer>().sharedMaterials = new[]
         {
             Lit("Sports Paint", new Color(0.80f, 0.05f, 0.04f), 0.1f, 0.88f), glass, Lit("Sports Dark", new Color(0.035f, 0.035f, 0.038f), 0.2f, 0.45f),
-            Glowing("Front Lamp", new Color(0.9f, 0.92f, 1f), 1.8f), Glowing("Rear Lamp", new Color(0.85f, 0.02f, 0.02f), 1.6f)
+            frontLamp, rearLamp
         };
 
         var tankPaint = Lit("Tank Paint", new Color(0.36f, 0.34f, 0.22f), 0.15f, 0.25f);
         var rubber = Lit("Track", new Color(0.09f, 0.09f, 0.085f), 0.3f, 0.2f);
-        var tankBody = New("Battle tank", tankPaint, glass, dark);
+        var tankMats = new[] { tankPaint, glass, black, frontLamp, rearLamp, Lit("Canvas", new Color(0.34f, 0.29f, 0.19f), 0f, 0.15f) };
+        var tankBody = New("Battle tank", tankMats);
         tankBody.AddComponent<VehicleModels>().shape = VehicleModels.Shape.Tank;
         var tank = tankBody.AddComponent<Car>();
         Describe(tank, "Battle tank", "Heavy armour and a 120 mm cannon. Top speed 68 km/h", 15f, 4.6f, new Vector3(0, 1.95f, -0.9f));
@@ -114,44 +127,46 @@ public static class CombatSceneSetup
         treads.rubber = rubber; treads.metal = tankPaint;
 
         var grey = Lit("Ship Paint", new Color(0.45f, 0.48f, 0.51f), 0.1f, 0.35f);
-        var boat = New("Patrol boat", grey, glass, dark);
+        var shipMats = new[] { grey, glass, black, frontLamp, Lit("Ship Deck", new Color(0.24f, 0.26f, 0.28f), 0f, 0.15f), Lit("Ship Bottom", new Color(0.36f, 0.09f, 0.07f), 0f, 0.3f) };
+        var boat = New("Patrol boat", shipMats);
         boat.AddComponent<VehicleModels>().shape = VehicleModels.Shape.PatrolBoat;
         var patrol = boat.AddComponent<Ship>();
         Describe(patrol, "Patrol boat", "Small and quick. Top speed 45 kt", 32, 9, new Vector3(0, 4.5f, 2.3f));
         patrol.length = 22f; patrol.width = 5.4f; patrol.draught = 1.2f; patrol.topSpeedKnots = 45f;
         patrol.speedUpTime = 8f; patrol.turnCircle = 90f; patrol.leanInTurns = 9f;
 
-        var war = New("Frigate", grey, glass, dark);
+        var war = New("Frigate", shipMats);
         war.AddComponent<VehicleModels>().shape = VehicleModels.Shape.Frigate;
         var frigate = war.AddComponent<Ship>();
         Describe(frigate, "Frigate", "110 m warship. Slow to turn. Top speed 30 kt", 130, 32, new Vector3(0, 13.6f, 17.0f));
 
         Arm(aircraft, VehicleGun.Kind.JetCannon, new Vector3(0.6f, 0.1f, 6.5f), true, 300f);
         Arm(truck, VehicleGun.Kind.HeavyMachineGun, Vector3.zero, false, 700f);
-        var army = Lit("Truck Paint", new Color(0.30f, 0.34f, 0.22f), 0.1f, 0.4f);
-        var roof = MakeTurret(truck.transform, "Roof gun", new Vector3(0, 1.25f, -0.1f), VehicleModels.Shape.TruckMount, VehicleModels.Shape.TruckGun, new Vector3(0, 0.16f, 0.1f), 1.55f, army, glass, dark);
+        var gunMats = new[] { truckMats[0], glass, gunMetal, frontLamp, rearLamp, Lit("Gun Brass", new Color(0.30f, 0.26f, 0.17f), 0.4f, 0.4f) };
+        var roof = MakeTurret(truck.transform, "Roof gun", new Vector3(0, 1.25f, -0.1f), VehicleModels.Shape.TruckMount, VehicleModels.Shape.TruckGun, new Vector3(0, 0.16f, 0.1f), 1.55f, gunMats);
         roof.turnSpeed = 130f; roof.liftSpeed = 90f; roof.lowest = -12f; roof.highest = 65f;
         truck.GetComponent<VehicleGun>().turret = roof;
-        roof.ammo = Part(roof.barrel, "Ammunition box", VehicleModels.Shape.TruckAmmo, new Vector3(0.18f, 0, 0), army, glass, dark);
+        roof.ammo = Part(roof.barrel, "Ammunition box", VehicleModels.Shape.TruckAmmo, new Vector3(0.18f, 0, 0), gunMats);
         sport.maxHealth = 300f;
         Arm(tank, VehicleGun.Kind.TankGun, Vector3.zero, false, 2600f);
         tank.armour = 60f;
-        var tankTurret = MakeTurret(tankBody.transform, "Tank turret", new Vector3(0, 0.55f, -0.15f), VehicleModels.Shape.TankMount, VehicleModels.Shape.TankGun, new Vector3(0, 0.36f, 1.2f), 5.1f, tankPaint, glass, dark);
+        var tankTurret = MakeTurret(tankBody.transform, "Tank turret", new Vector3(0, 0.55f, -0.15f), VehicleModels.Shape.TankMount, VehicleModels.Shape.TankGun, new Vector3(0, 0.36f, 1.2f), 5.1f, tankMats);
         tankTurret.turnSpeed = 42f; tankTurret.liftSpeed = 28f; tankTurret.lowest = -9f; tankTurret.highest = 22f;
         tank.GetComponent<VehicleGun>().turret = tankTurret;
         Arm(patrol, VehicleGun.Kind.AutoCannon, Vector3.zero, false, 2500f);
-        var bow = MakeTurret(boat.transform, "Bow gun", new Vector3(0, 3.0f, 5.7f), VehicleModels.Shape.BoatMount, VehicleModels.Shape.BoatGun, new Vector3(0, 0.1f, 0.2f), 3.0f, grey, glass, dark);
+        var shipGunMats = new[] { grey, glass, gunMetal, frontLamp, shipMats[4], shipMats[5] };
+        var bow = MakeTurret(boat.transform, "Bow gun", new Vector3(0, 3.0f, 5.7f), VehicleModels.Shape.BoatMount, VehicleModels.Shape.BoatGun, new Vector3(0, 0.1f, 0.2f), 3.0f, shipGunMats);
         bow.turnSpeed = 70f; bow.liftSpeed = 50f; bow.lowest = -12f; bow.highest = 70f; bow.arc = 145f;
         patrol.GetComponent<VehicleGun>().turret = bow;
 
         Arm(frigate, VehicleGun.Kind.NavalGun, Vector3.zero, false, 20000f);
-        var main = MakeTurret(war.transform, "Main gun", new Vector3(0, 8.6f, 31.2f), VehicleModels.Shape.ShipMount, VehicleModels.Shape.ShipGun, Vector3.zero, 7.2f, grey, glass, dark);
+        var main = MakeTurret(war.transform, "Main gun", new Vector3(0, 8.6f, 31.2f), VehicleModels.Shape.ShipMount, VehicleModels.Shape.ShipGun, Vector3.zero, 7.2f, shipGunMats);
         main.turnSpeed = 40f; main.liftSpeed = 30f; main.lowest = -5f; main.highest = 75f; main.arc = 145f;
-        var close = MakeTurret(war.transform, "Rear gun", new Vector3(0, 10.7f, -29f), VehicleModels.Shape.CloseMount, VehicleModels.Shape.CloseGun, Vector3.zero, 2.2f, grey, glass, dark);
+        var close = MakeTurret(war.transform, "Rear gun", new Vector3(0, 10.7f, -29f), VehicleModels.Shape.CloseMount, VehicleModels.Shape.CloseGun, Vector3.zero, 2.2f, shipGunMats);
         close.turnSpeed = 110f; close.liftSpeed = 90f; close.lowest = -15f; close.highest = 80f; close.middle = 180f; close.arc = 140f;
         var warGun = frigate.GetComponent<VehicleGun>();
         warGun.turret = main;
-        close.spin = Part(close.barrel, "Barrels", VehicleModels.Shape.CloseBarrels, Vector3.zero, grey, glass, dark);
+        close.spin = Part(close.barrel, "Barrels", VehicleModels.Shape.CloseBarrels, Vector3.zero, shipGunMats);
         warGun.second = close;
         var soldier = new GameObject("Soldier").AddComponent<Soldier>();
         Describe(soldier, "Soldier", "On foot, with four weapons. Friends help you fight enemy squads", 4, 1.8f, Vector3.zero);

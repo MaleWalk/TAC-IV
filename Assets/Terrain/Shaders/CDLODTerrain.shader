@@ -12,6 +12,7 @@ Shader "Custom/CDLODTerrain"
         #include "Biome.hlsl"
         #include "Atmosphere.hlsl"
         #include "Roads.hlsl"
+        #include "Lamps.hlsl"
 
         struct NodeData { float2 offset; float size, lod, morphStart, morphEnd; };
         StructuredBuffer<NodeData> _Nodes;
@@ -157,6 +158,8 @@ Shader "Custom/CDLODTerrain"
                 ambient *= 1 - 0.35 * forest;
                 float3 bounce = _SunColor.rgb * _SunDirection.y * c * (0.12 * BOUNCE_GUESS);                   // light from the ground around
                 float3 lit = c * (sun * facing * shade + ambient + bounce);
+
+                [branch] if (_TrueSun.w > 0.01) lit += c * (LampLight(i.positionWS, n) + float3(1.0, 0.75, 0.48) * (1.0 * RoadIsLit * LampsFar(i.positionWS)));
 
                 // Shine on wet ground and snow
                 float3 view = normalize(cam - i.positionWS), hv = normalize(view + _SunDirection.xyz);
