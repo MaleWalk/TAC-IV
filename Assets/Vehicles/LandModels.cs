@@ -6,6 +6,8 @@ using UnityEngine;
 // Parts: 0 paint, 1 glass, 2 dark, 3 front lamps, 4 rear lamps, 5 second colour.
 public partial class VehicleModels
 {
+    static float Hill(float x, float from, float to) => Mathf.Pow(Mathf.Sin(Mathf.Clamp01((x - from) / (to - from)) * Mathf.PI), 2f);
+
     static Vector3 P(float x, float y, float z) => new Vector3(x, y, z);
 
     // ---------------------------------------------------------------- truck

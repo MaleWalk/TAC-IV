@@ -90,6 +90,7 @@ public class ChaseCamera : MonoBehaviour
         if (!cam) cam = GetComponent<Camera>();
         if (target.DriveCamera(cam, driverView)) return;
         Transform t = target.transform;
+        cam.nearClipPlane = driverView && target is Car inside && inside.parts ? 0.06f : 0.3f;       // close enough to see the cabin
         cam.fieldOfView = mouseAim ? sight : 60f;
         if (mouseAim)
         {

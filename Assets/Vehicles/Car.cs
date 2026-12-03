@@ -1,9 +1,11 @@
+using SportsCars;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 // Four-wheel-drive car with springs on every wheel. It works on any ground without needing colliders.
 // W/S = go and brake/reverse, A/D = steer (arrows work too), Space = handbrake, F = flip upright.
+// With gears: 1-6 choose a gear, 7 = reverse, 0 = neutral, E/Q = one up/down, G = automatic on or off.
 public class Car : Vehicle
 {
     [Header("Car")]
@@ -18,9 +20,13 @@ public class Car : Vehicle
     public float axleFront = 1.4f, axleRear = -1.35f, trackHalf = 0.82f;
     public float wheelRadius = 0.42f, springTravel = 0.4f, hubHeight = -0.15f;
     public Transform[] wheels = new Transform[4];            // front left, front right, rear left, rear right
+    [Header("Gears (sports car)")]
+    public SportsCarParts parts;                             // moving parts inside; a car that has them also has gears
+    public SportsCarGearbox gearbox = new SportsCarGearbox();
+    public float rolling = 12f;                              // slows every wheel a little
 
     Vector3 spin;                           // world turn speed, radians per second
-    float gas, steer, wet;
+    float gas, steer, wet, engine, gasPedal, brakePedal;
     bool handbrake;
     bool testControl;
     readonly Vector3[] groundPoint = new Vector3[4], groundNormal = new Vector3[4];
@@ -34,10 +40,12 @@ public class Car : Vehicle
     public int WheelsOnGround { get; private set; }
     public float ForwardSpeed => Vector3.Dot(Velocity, transform.forward);
 
-    public override string Controls => "W/S: go and brake/reverse    A/D: steer    Space: handbrake    F: flip upright";
+    public override string Controls => parts ? "W/S: gas and brake    A/D: steer    1-6: gear    7: reverse    0: neutral    E/Q: gear up/down    G: automatic    Space: handbrake    F: flip    C: inside"
+        : "W/S: go and brake/reverse    A/D: steer    Space: handbrake    F: flip upright";
     public override string MapLabel => "Map: 524 km x 524 km";
     public override string HudText =>
         $"Speed  {Mathf.Abs(ForwardSpeed) * 3.6f:0} km/h{(ForwardSpeed < -0.5f ? "  (reverse)" : "")}\n" +
+        (parts ? $"Gear  {gearbox.GearName}  ({(gearbox.automatic ? "automatic" : "manual")})    {gearbox.Rpm:0} rpm\n" : "") +
         $"Height above sea  {transform.position.y - SeaLevel:0} m\n" +
         $"Heading  {HeadingText}\n" +
         $"Distance driven  {DistanceTravelled / 1000:0.0} km";
@@ -88,7 +96,8 @@ public class Car : Vehicle
         Vector3 f = Vector3.ProjectOnPlane(Quaternion.Euler(0, heading, 0) * Vector3.forward, n);
         transform.SetPositionAndRotation(p, Quaternion.LookRotation(f, n));
         Velocity = spin = Vector3.zero;
-        gas = steer = wet = 0f;
+        gas = steer = wet = engine = 0f;
+        gearbox.Reset();
         Notice = null;
     }
 
@@ -116,19 +125,38 @@ public class Car : Vehicle
             steer = Mathf.MoveTowards(steer, want, dt * 4f);
             handbrake = Held(Key.Space);
             if (Keyboard.current != null && Keyboard.current[Key.F].wasPressedThisFrame) Place(transform.position, transform.eulerAngles.y);
+            if (parts && !VehicleSelect.Instance.IsOpen && !WeatherMenu.IsOpen && !GameFlow.Covering) GearKeys();
         }
 
         SampleGround();
         float water = Terrain.WaterLevel(transform.position);
         wet = Mathf.Clamp01((water + 0.3f - transform.position.y) / 1.2f);
-        Notice = transform.up.y < 0.3f && Speed < 3f ? "Press F to flip upright" : wet > 0.6f ? "Too deep! Reverse out, or press R" : null;
+        Notice = transform.up.y < 0.3f && Speed < 3f ? "Press F to flip upright" : wet > 0.6f ? "Too deep! Reverse out, or press R" : parts ? gearbox.Notice : null;
         if (invincible && transform.position.y < water - 1.5f) { BackToLand(); return; }
         if (transform.position.y < water - 3f) { VehicleSelect.Instance.Open(tracked ? "Your tank sank." : "Your car sank."); return; }
 
+        if (parts)
+        {
+            gearbox.Pedals(gas, ForwardSpeed, wheelRadius, out gasPedal, out brakePedal);
+            engine = Mathf.Clamp(gearbox.Drive(dt, gasPedal, ForwardSpeed, wheelRadius), -maxDrive, maxDrive);
+        }
         int steps = Mathf.CeilToInt(dt / 0.004f);
         for (int i = 0; i < steps; i++) Step(dt / steps);
         DistanceTravelled += Speed * dt;
         MoveWheels(dt);
+    }
+
+    public bool Shift(int gear) => gearbox.Shift(gear, ForwardSpeed, wheelRadius);
+
+    void GearKeys()
+    {
+        var kb = Keyboard.current;
+        if (kb == null) return;
+        if (kb[Key.Digit0].wasPressedThisFrame) Shift(0);
+        for (int i = 0; i < 7; i++) if (kb[Key.Digit1 + i].wasPressedThisFrame) Shift(i == 6 ? -1 : i + 1);
+        if (kb[Key.E].wasPressedThisFrame) Shift(gearbox.Gear + 1);
+        if (kb[Key.Q].wasPressedThisFrame) Shift(gearbox.Gear - 1);
+        if (kb[Key.G].wasPressedThisFrame) gearbox.automatic = !gearbox.automatic;
     }
 
     // For drawing tracks: how far a wheel hangs down, and how fast a track runs.
@@ -138,6 +166,7 @@ public class Car : Vehicle
         {
             squash[i] = springTravel * 0.4f;
             if (wheels[i]) wheels[i].localPosition = Hub(i) + Vector3.down * (springTravel * 0.6f);
+            if (parts && parts.brakes[i]) parts.brakes[i].localPosition = wheels[i].localPosition;
         }
         var t = GetComponent<TankTracks>();
         if (t) t.Pose(0f);
@@ -188,7 +217,9 @@ public class Car : Vehicle
         bool braking = gas != 0f && forward * gas < -1f;
         float top = (gas > 0 ? topSpeedKmh : 40f) / 3.6f;
         float drive = braking ? 0f : gas * Mathf.Min(maxDrive, power / Mathf.Max(Mathf.Abs(forward), 4f));
-        drive *= Mathf.Clamp01((top - Mathf.Abs(forward)) / 3f) * (1f - wet);
+        drive *= Mathf.Clamp01((top - Mathf.Abs(forward)) / 3f);
+        if (parts) { braking = brakePedal > 0f; drive = engine; }
+        drive *= 1f - wet;
 
         WheelsOnGround = 0;
         for (int i = 0; i < 4; i++)
@@ -220,7 +251,7 @@ public class Car : Vehicle
             float along = drive / 4f;
             if (braking || (handbrake && i >= 2) || (gas == 0f && Mathf.Abs(forward) < 1.5f))
                 along = Mathf.Clamp(-vAhead * mass * 12f, -load * grip, load * grip);
-            else along -= vAhead * 12f + Mathf.Clamp(vAhead, -1f, 1f) * load * 0.02f;    // rolling drag
+            else along -= vAhead * rolling + Mathf.Clamp(vAhead, -1f, 1f) * load * 0.02f;    // rolling drag
             float across = -vSide * mass * 12f * (handbrake && i >= 2 ? 0.25f : 1f);
             Vector2 tyre = Vector2.ClampMagnitude(new Vector2(along, across), load * grip);   // tyres can only hold so much
 
@@ -281,6 +312,8 @@ public class Car : Vehicle
             wheelTurn[i] = (wheelTurn[i] + ForwardSpeed / wheelRadius * Mathf.Rad2Deg * dt) % 360f;
             wheels[i].localPosition = Hub(i) + Vector3.down * (springTravel - Mathf.Min(squash[i], springTravel));
             wheels[i].localRotation = Quaternion.Euler(0, i < 2 ? steer * limit : 0, 0) * Quaternion.Euler(wheelTurn[i], 0, 0);
+            if (parts) parts.SetWheel(i, wheels[i].localPosition, i < 2 ? steer * limit : 0f, wheelTurn[i]);
         }
+        if (parts) parts.Pose(dt, steer * limit, gearbox.Gear, gearbox.Rpm, ForwardSpeed, gasPedal, brakePedal, gearbox.Clutch, handbrake);
     }
 }

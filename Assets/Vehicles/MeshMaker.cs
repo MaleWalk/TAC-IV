@@ -78,6 +78,19 @@ public class MeshMaker
         End(from);
     }
 
+    // Open surface through rows of points. part < 0 leaves a hole. Rows back to front and columns left to right face up.
+    public void Grid(Vector3[,] q, Func<int, int, int> partAt, bool flip = false)
+    {
+        Begin();
+        for (int i = 0; i < q.GetLength(0) - 1; i++)
+            for (int j = 0; j < q.GetLength(1) - 1; j++)
+            {
+                int p = partAt(i, j);
+                if (p < 0) continue;
+                if (flip) Quad(p, q[i, j], q[i, j + 1], q[i + 1, j + 1], q[i + 1, j]); else Quad(p, q[i, j], q[i + 1, j], q[i + 1, j + 1], q[i, j + 1]);
+            }
+    }
+
     // Rounded rectangle
     public static Vector3[] Rect(Vector3 c, Vector3 right, Vector3 up, float hw, float hh, float r, int n = 1)
     {
@@ -307,7 +320,7 @@ public class MeshMaker
         (Vector3Int, int) Key(int i) => (Vector3Int.RoundToInt(v[i] * 5000f), group[i / 3]);
         for (int t = 0; t < tris; t++)
         {
-            face[t] = Vector3.Cross(v[t * 3 + 1] - v[t * 3], v[t * 3 + 2] - v[t * 3]);
+            face[t] = Vector3.Cross((v[t * 3 + 1] - v[t * 3]) * 1000f, (v[t * 3 + 2] - v[t * 3]) * 1000f);      // x1000: tiny pieces need a direction too
             for (int c = 0; c < 3; c++)
             {
                 var k = Key(t * 3 + c);
@@ -338,8 +351,8 @@ public class MeshMaker
                 index[part[t]].Add(i);
             }
         }
-        var mesh = new Mesh { name = name, subMeshCount = parts };
-        if (verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
+        var mesh = new Mesh { name = name, indexFormat = verts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+        mesh.subMeshCount = parts;                          // after the index format, which clears it
         mesh.SetVertices(verts);
         mesh.SetNormals(normals);
         for (int i = 0; i < parts; i++) mesh.SetTriangles(index[i], i);

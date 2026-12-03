@@ -100,17 +100,16 @@ public static class CombatSceneSetup
         Describe(truck, "Off-road truck", "Strong and steady. Good on hills. Top speed 150 km/h", 8.5f, 2.8f, new Vector3(-0.35f, 0.75f, 0.2f));
         truck.topSpeedKmh = 150f;
 
-        var sport = MakeCar("Sports car", VehicleModels.Shape.SportsCar, Lit("Sports Paint", new Color(0.80f, 0.05f, 0.04f), 0.1f, 0.88f), glass, dark);
-        Describe(sport, "Sports car", "Low and fast. Cannot be destroyed. Top speed 260 km/h", 7.5f, 2.2f, new Vector3(-0.3f, 0.5f, 0.0f));
-        sport.mass = 1450f; sport.power = 380000f; sport.maxDrive = 14000f; sport.topSpeedKmh = 260f; sport.grip = 1.25f;
+        // The sports car is a finished model with an inside. Tools > Sports Car > Build Model makes it again.
+        var sportBody = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(SportsCarBuilder.ModelPath));
+        sportBody.name = "Sports car";
+        var sport = sportBody.AddComponent<Car>();
+        sport.parts = sportBody.GetComponent<SportsCars.SportsCarParts>();
+        sport.wheels = (Transform[])sport.parts.wheels.Clone();
+        Describe(sport, "Sports car", "Six manual gears. Cannot be destroyed. Top speed 260 km/h", 7.5f, 2.2f, sport.parts.driverEye);
+        sport.mass = 1450f; sport.maxDrive = 15000f; sport.topSpeedKmh = 260f; sport.grip = 1.25f; sport.rolling = 4f;
         sport.size = new Vector3(1.9f, 1.0f, 4.4f); sport.springTravel = 0.22f; sport.hubHeight = -0.09f; sport.wheelRadius = 0.36f;
         sport.invincible = true;
-        foreach (var w in sport.wheels) { w.GetComponent<VehicleModels>().wheelRadius = 0.36f; w.GetComponent<VehicleModels>().shape = VehicleModels.Shape.SportWheel; }
-        sport.GetComponent<MeshRenderer>().sharedMaterials = new[]
-        {
-            Lit("Sports Paint", new Color(0.80f, 0.05f, 0.04f), 0.1f, 0.88f), glass, Lit("Sports Dark", new Color(0.035f, 0.035f, 0.038f), 0.2f, 0.45f),
-            frontLamp, rearLamp
-        };
 
         var tankPaint = Lit("Tank Paint", new Color(0.36f, 0.34f, 0.22f), 0.15f, 0.25f);
         var rubber = Lit("Track", new Color(0.09f, 0.09f, 0.085f), 0.3f, 0.2f);
@@ -250,13 +249,13 @@ public static class CombatSceneSetup
     {
         var asset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset");
         var s = new SerializedObject(asset);
-        s.FindProperty("m_MainLightShadowmapResolution").intValue = 4096;
+        s.FindProperty("m_MainLightShadowmapResolution").intValue = 8192;
         s.FindProperty("m_ShadowDistance").floatValue = distance;
         s.FindProperty("m_ShadowCascadeCount").intValue = 4;
         s.FindProperty("m_Cascade4Split").vector3Value = new Vector3(35f, 130f, 420f) / distance;
         s.FindProperty("m_CascadeBorder").floatValue = 0.15f;
-        s.FindProperty("m_ShadowDepthBias").floatValue = 0.8f;
-        s.FindProperty("m_ShadowNormalBias").floatValue = 0.8f;
+        s.FindProperty("m_ShadowDepthBias").floatValue = 0.15f;
+        s.FindProperty("m_ShadowNormalBias").floatValue = 0.1f;           // more than this and thin parts lose their shadow
         s.FindProperty("m_RequireOpaqueTexture").boolValue = false;      // not used, saves time
         s.FindProperty("m_SoftShadowQuality").intValue = 2;              // medium: hard to tell from high, cheaper
         s.ApplyModifiedPropertiesWithoutUndo();
