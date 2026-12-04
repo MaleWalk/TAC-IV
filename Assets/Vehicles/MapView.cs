@@ -19,12 +19,10 @@ public class MapView : MonoBehaviour
     bool dragging, following = true;
     Vehicle last;
     Texture2D arrow;
-    GUIStyle name1, name2, text, small;
 
-    struct Label { public string top, bottom; public double2 pos; public int rank; public double until; }
+    struct Label { public string top, bottom; public double2 pos; public int rank; public double until; public float wide; }
     readonly List<Label> labels = new List<Label>();
     readonly List<Rect> taken = new List<Rect>();
-    readonly GUIContent content = new GUIContent();
 
     static bool Playing => !GameFlow.Covering && VehicleSelect.Instance && !VehicleSelect.Instance.IsOpen && VehicleSelect.Instance.Current;
     static float Ui => Screen.height / 900f;
@@ -39,6 +37,29 @@ public class MapView : MonoBehaviour
     public static bool HasMouse => IsOpen && Mouse.current != null && Cursor.lockState != CursorLockMode.Locked && (Instance.dragging || Panel.Contains(Pointer));
 
     void Awake() { Instance = this; IsOpen = false; }
+    public bool Ready { get; private set; }
+
+    // Everything that takes a moment, so that opening the map does not.
+    System.Collections.IEnumerator Start()
+    {
+        arrow = MakeArrow();
+        MakeLabels();
+        yield return null;
+        tiles = new MapTiles();
+        tiles.Get(0, true);
+        var seen = new HashSet<char>();
+        var letters = new System.Text.StringBuilder();
+        foreach (var l in labels) foreach (char c in l.top + l.bottom) if (c > 126 && seen.Add(c)) letters.Append(c);
+        string all = letters.ToString();
+        yield return null;
+        if (all.Length > 0)
+        {
+            foreach (int size in new[] { 12, 14 }) HudDraw.Want(all, size * Ui, false);
+            foreach (int size in new[] { 13, 16 }) HudDraw.Want(all, size * Ui, true);
+        }
+        Ready = true;
+        while (!IsOpen && tiles.Waiting > 0) { tiles.Tick(0); yield return null; }
+    }
     void OnDisable() => IsOpen = false;
     void OnDestroy() { tiles?.Dispose(); tiles = null; if (arrow) Destroy(arrow); }
 
@@ -55,9 +76,7 @@ public class MapView : MonoBehaviour
     {
         if (IsOpen || !Playing) return;
         IsOpen = true;
-        tiles ??= new MapTiles();
-        if (labels.Count == 0) MakeLabels();
-        if (!arrow) arrow = MakeArrow();
+        if (tiles == null) { IsOpen = false; return; }
         dragging = false;
         following = true;
         centre = Me.xz;
@@ -162,32 +181,25 @@ public class MapView : MonoBehaviour
 
     // --- Drawing ---
 
-    void OnGUI()
+    public void Draw()
     {
-        GUI.depth = -50;
-        if (!IsOpen || !Playing || Event.current.type != EventType.Repaint) return;
+        if (!IsOpen || !Playing) return;
         float ui = Ui;
-        Styles(ui);
         Rect panel = Panel, area = Area;
         if (following) centre = Me.xz;           // where you are now, not a frame ago
         Fill(new Rect(panel.x - 2, panel.y - 2, panel.width + 4, panel.height + 4), new Color(0, 0, 0, 0.75f));
+        Fill(area, new Color(0.12f, 0.20f, 0.28f));
+        HudDraw.Flush();
+        GUI.matrix = Matrix4x4.identity;
         GUI.BeginGroup(area);
-        Fill(new Rect(0, 0, area.width, area.height), new Color(0.12f, 0.20f, 0.28f));
         DrawTiles();
-        DrawLabels(ui);
-        DrawFriends(ui);
         GUI.EndGroup();
+        HudDraw.Clip(area);
+        DrawLabels(ui, area.position);
+        DrawFriends(ui, area.position);
+        HudDraw.Unclip();
         DrawMe(ui, area);
         DrawText(ui, panel, area);
-    }
-
-    void Styles(float ui)
-    {
-        name1 ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, wordWrap = false, padding = new RectOffset() };
-        name2 ??= new GUIStyle(name1) { fontStyle = FontStyle.Normal };
-        text ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, wordWrap = false, padding = new RectOffset() };
-        small ??= new GUIStyle(text);
-        text.fontSize = Mathf.RoundToInt(15 * ui); small.fontSize = Mathf.RoundToInt(11 * ui);
     }
 
     void DrawTiles()
@@ -215,56 +227,47 @@ public class MapView : MonoBehaviour
             }
     }
 
-    Vector2 Measure(GUIStyle s, string t) { content.text = t; return s.CalcSize(content); }
-
-    void DrawLabels(float ui)
+    void DrawLabels(float ui, Vector2 corner)
     {
         Rect area = Area;
         taken.Clear();
-        foreach (var l in labels)
+        for (int i = 0; i < labels.Count; i++)
         {
+            var l = labels[i];
             if (mpp * ui > l.until) continue;
             Vector2 s = ToPanel(l.pos);
             if (s.x < -80 * ui || s.y < -50 * ui || s.x > area.width + 80 * ui || s.y > area.height + 10 * ui) continue;
             bool big = l.rank >= 20000000;
-            name1.fontSize = Mathf.RoundToInt((big ? 16 : 13) * ui);
-            name2.fontSize = Mathf.RoundToInt((big ? 14 : 12) * ui);
-            Vector2 w1 = Measure(name1, l.top), w2 = l.bottom.Length > 0 ? Measure(name2, l.bottom) : Vector2.zero;
-            float w = Mathf.Max(w1.x, w2.x) + 8 * ui, h = w1.y + w2.y;
+            float size1 = (big ? 16 : 13) * ui, size2 = (big ? 14 : 12) * ui, high1 = size1 * 1.2f, high2 = l.bottom.Length > 0 ? size2 * 1.2f : 0f;
+            if (l.wide == 0f)
+            {
+                l.wide = Mathf.Max(HudDraw.Width(l.top, size1, true), HudDraw.Width(l.bottom, size2, false)) / ui;
+                labels[i] = l;
+            }
+            float w = l.wide * ui + 8 * ui, h = high1 + high2;
             var r = new Rect(s.x - w / 2, s.y - 5 * ui, w, h + 12 * ui);
             bool free = true;
             foreach (var t in taken) if (t.Overlaps(r)) { free = false; break; }
             if (!free) continue;
             taken.Add(r);
+            s += corner;
             float dot = (big ? 8 : 6) * ui, y = s.y + 5 * ui;
             Fill(new Rect(s.x - dot / 2 - 1, s.y - dot / 2 - 1, dot + 2, dot + 2), Color.white);
             Fill(new Rect(s.x - dot / 2, s.y - dot / 2, dot, dot), new Color(0.15f, 0.15f, 0.18f));
-            Halo(new Rect(r.x, y, w, w1.y), l.top, name1, ui);
-            if (w2.y > 0) Halo(new Rect(r.x, y + w1.y - 2 * ui, w, w2.y), l.bottom, name2, ui);
+            float edge = Mathf.Max(1f, 1.3f * ui);
+            var ink = new Color(0.10f, 0.10f, 0.14f);
+            HudDraw.Text(s.x, y + high1 * 0.5f, l.top, size1, ink, 1, 1, true, 0f, edge);
+            if (high2 > 0) HudDraw.Text(s.x, y + high1 + high2 * 0.5f - 2 * ui, l.bottom, size2, ink, 1, 1, false, 0f, edge);
         }
     }
 
-    // Dark writing with a light edge
-    static void Halo(Rect r, string s, GUIStyle style, float ui)
-    {
-        float o = Mathf.Max(1f, 1.3f * ui);
-        for (int i = 0; i < 8; i++)
-        {
-            float a = i * Mathf.PI / 4f;
-            Ink(new Rect(r.x + Mathf.Cos(a) * o, r.y + Mathf.Sin(a) * o, r.width, r.height), s, style, new Color(1, 1, 1, 0.8f));
-        }
-        Ink(r, s, style, new Color(0.10f, 0.10f, 0.14f));
-    }
-
-    static void Ink(Rect r, string s, GUIStyle style, Color c) { style.normal.textColor = c; style.Draw(r, s, false, false, false, false); }
-
-    void DrawFriends(float ui)
+    void DrawFriends(float ui, Vector2 corner)
     {
         if (mpp * ui >= 8) return;               // too close together to see
         foreach (var s in Battle.Soldiers)
         {
             if (!s || s.Dead || s.team != 1) continue;
-            Vector2 q = ToPanel(FloatingOrigin.Instance.ToMap(s.transform.position).xz);
+            Vector2 q = ToPanel(FloatingOrigin.Instance.ToMap(s.transform.position).xz) + corner;
             float d = 6 * ui;
             Fill(new Rect(q.x - d / 2 - 1, q.y - d / 2 - 1, d + 2, d + 2), Color.white);
             Fill(new Rect(q.x - d / 2, q.y - d / 2, d, d), new Color(0.15f, 0.45f, 0.95f));
@@ -279,36 +282,36 @@ public class MapView : MonoBehaviour
         at.y = Mathf.Clamp(at.y, area.y + keep, area.yMax - keep);
         // Off the map: points the way to you
         float turn = at == m ? VehicleSelect.Instance.Current.transform.eulerAngles.y : Mathf.Atan2(m.x - at.x, at.y - m.y) * Mathf.Rad2Deg, size = 34 * ui;
-        Matrix4x4 old = GUI.matrix;
+        HudDraw.Flush();
         GUI.matrix = Matrix4x4.TRS(at, Quaternion.Euler(0, 0, turn), Vector3.one);
         GUI.color = at == m ? Color.white : new Color(1, 1, 1, 0.65f);
         GUI.DrawTexture(new Rect(-size / 2, -size / 2, size, size), arrow);
         GUI.color = Color.white;
-        GUI.matrix = old;
+        GUI.matrix = Matrix4x4.identity;
     }
 
     void DrawText(float ui, Rect panel, Rect area)
     {
         var v = VehicleSelect.Instance.Current;
         bool sea = v is SimpleAircraft || v is Ship;                             // nautical miles
-        Ink(new Rect(panel.x + 10 * ui, panel.y, panel.width, 28 * ui), "Map        M: close     +  -: zoom", text, Color.white);
+        HudDraw.Text(panel.x + 10 * ui, panel.y + 14 * ui, "Map        M: close     +  -: zoom", 15 * ui, Color.white, 0, 1, false, 0f);
         if (CDLODTerrain.Instance.settings.map == 1)
-            Ink(new Rect(panel.x + 10 * ui, area.yMax, panel.width, 28 * ui), "© OpenStreetMap contributors, Copernicus DEM, ESA WorldCover", small, new Color(0.8f, 0.8f, 0.8f));
+            HudDraw.Text(panel.x + 10 * ui, area.yMax + 14 * ui, "© OpenStreetMap contributors, Copernicus DEM, ESA WorldCover", 11 * ui, new Color(0.8f, 0.8f, 0.8f), 0, 1, false, 0f);
         if (!following)
         {
             Rect b = FollowButton;
             bool over = HasMouse && b.Contains(Pointer);
             Fill(b, over ? new Color(0.25f, 0.45f, 0.7f, 0.95f) : new Color(0, 0, 0, 0.75f));
-            Ink(new Rect(b.x + 12 * ui, b.y, b.width, b.height), "Follow me", text, Color.white);
+            HudDraw.Text(b.center.x, b.center.y, "Follow me", 15 * ui, Color.white, 1, 1, false, 0f);
         }
 
         // A round length, up to 100 px long
         double unit = sea ? 1852.0 : 1000.0, want = 100 * ui * mpp / unit, ten = math.pow(10, math.floor(math.log10(want))), nice = ten * (want / ten >= 5 ? 5 : want / ten >= 2 ? 2 : 1);
         float wide = (float)(nice * unit / mpp), x = area.xMax - wide - 16 * ui, y = area.yMax - 34 * ui;
         Fill(new Rect(x - 8 * ui, y, wide + 16 * ui, 28 * ui), new Color(0, 0, 0, 0.6f));
-        Ink(new Rect(x, y, wide + 30 * ui, 18 * ui), sea ? $"{nice:0.###} NM" : nice < 1 ? $"{nice * 1000:0} m" : $"{nice:0} km", small, Color.white);
+        HudDraw.Text(x, y + 9 * ui, sea ? Words.Say().Num(nice, 3, 1, false, true).Add(" NM") : nice < 1 ? Words.Say().Num(nice * 1000).Add(" m") : Words.Say().Num(nice).Add(" km"), 11 * ui, Color.white, 0, 1, false, 0f);
         Fill(new Rect(x, y + 20 * ui, wide, 2 * ui), Color.white);
     }
 
-    static void Fill(Rect r, Color c) { GUI.color = c; GUI.DrawTexture(r, Texture2D.whiteTexture); GUI.color = Color.white; }
+    static void Fill(Rect r, Color c) => HudDraw.Box(r.xMin, r.yMin, r.xMax, r.yMax, c);
 }

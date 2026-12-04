@@ -78,7 +78,7 @@ public class Trigger
             left--; shots++; fired++;
             Guns.Instance.Fire(weapon, from, direction, carrier, team, owner, muzzle, shots % weapon.tracerEvery == 0, weapon.spread + extraSpread, flash);
         }
-        if (fired > 0) shotAt = Time.time;
+        if (fired > 0) { shotAt = Time.time; Stats.Shot(owner, fired); }
         if (left <= 0) Reload();
         return fired;
     }
@@ -93,7 +93,7 @@ public class Guns : MonoBehaviour
     public Camera cam;
 
     struct Bullet { public Vector3 p, v, shown; public float life, age; public Weapon weapon; public int team; public object owner; public bool tracer; }
-    struct Puff { public Vector3 p, v; public float born, life, size0, size1, glow, seed, fall, length; public Color color; }
+    struct Puff { public Vector3 p, v; public float born, life, size0, size1, glow, seed, fall, length, floor; public Color color; }      // floor: fades out below this height (water)
     struct Fx { public Vector3 a, b; public float size, glow; public Vector4 color; public float seed; public Vector3 pad; }
 
     const int MostFx = 4096;
@@ -119,7 +119,7 @@ public class Guns : MonoBehaviour
         buffer = new ComputeBuffer(MostFx, 64);
         props = new MaterialPropertyBlock();
         props.SetBuffer("_Effects", buffer);
-        clips = new[] { Noise(0.22f, 5200f, 26f, 0.5f), Noise(0.4f, 2600f, 13f, 0.8f), Noise(0.9f, 1200f, 6f, 0.9f), Noise(2.4f, 420f, 2.6f, 1f), Click(0.05f, 2100f), Click(0.09f, 900f) };
+        clips = new[] { Noise(0.22f, 5200f, 26f, 0.5f), Noise(0.4f, 2600f, 13f, 0.8f), Noise(0.9f, 1200f, 6f, 0.9f), Noise(2.4f, 420f, 2.6f, 1f), Click(0.05f, 2100f), Click(0.09f, 900f), Noise(6f, 260f, 0.75f, 0.9f) };
         for (int i = 0; i < 20; i++)
         {
             var a = new GameObject("Sound").AddComponent<AudioSource>();
@@ -181,7 +181,7 @@ public class Guns : MonoBehaviour
         return c;
     }
 
-    // clip: 0 light shot, 1 heavy shot, 2 cannon, 3 explosion, 4 small click, 5 big click
+    // clip: 0 light shot, 1 heavy shot, 2 cannon, 3 explosion, 4 small click, 5 big click, 6 building coming down
     public void Sound(int clip, Vector3 p, float volume)
     {
         float d = Vector3.Distance(p, cam.transform.position);
@@ -200,6 +200,8 @@ public class Guns : MonoBehaviour
     {
         Vector3 d = (Quaternion.AngleAxis(UnityEngine.Random.Range(0f, spread) * 0.7f, UnityEngine.Random.onUnitSphere) * dir).normalized;
         bullets.Add(new Bullet { p = from, shown = muzzle, v = d * w.speed + carrier, life = w.blast >= 8f ? 12f : 4f, weapon = w, team = team, owner = owner, tracer = tracer });
+        if (owner is Vehicle shooter) shooter.LastShot = Time.time;
+        else if (owner is Infantry man) man.LastShot = Time.time;
         if (flash > 0f)
         {
             Add(muzzle + dir * 0.15f, carrier, 0.05f, (0.12f + w.size * 2f) * flash, (0.25f + w.size * 4f) * flash, 1f, new Color(6f, 4f, 1.6f, 0.9f));
@@ -215,16 +217,20 @@ public class Guns : MonoBehaviour
         Sound(w.sound, muzzle, w.sound == 0 ? 0.55f : 0.8f);
     }
 
-    void Add(Vector3 p, Vector3 v, float life, float s0, float s1, float glow, Color c)
+    // delay: seconds before it shows. drag: how fast it slows down.
+    void Add(Vector3 p, Vector3 v, float life, float s0, float s1, float glow, Color c, float delay = 0f, float drag = 2f, float floor = -1e9f)
     {
         if (puffs.Count > 3000) return;
-        puffs.Add(new Puff { p = p, v = v, born = Time.time, life = life, size0 = s0, size1 = s1, glow = glow, color = c, seed = UnityEngine.Random.value + 0.001f });
+        puffs.Add(new Puff { p = p, v = v, born = Time.time + delay, life = life, size0 = s0, size1 = s1, glow = glow, fall = drag, floor = floor, color = c, seed = UnityEngine.Random.value + 0.001f });
     }
 
-    void Streak(Vector3 p, Vector3 v, float life, float size, float length, float glow, float fall, Color c, Vector3 along)
+    // A big slow puff of dust or smoke.
+    public void Cloud(Vector3 p, Vector3 v, float life, float from, float to, Color c) { if (puffs.Count < 2400) Add(p, v, life, from, to, 0f, c); }
+
+    void Streak(Vector3 p, Vector3 v, float life, float size, float length, float glow, float fall, Color c, Vector3 along, float floor = -1e9f)
     {
         if (puffs.Count > 3000) return;
-        puffs.Add(new Puff { p = p, v = v.sqrMagnitude > 1e-4f ? v : along * 0.01f, born = Time.time, life = life, size0 = size, size1 = size, glow = glow, fall = fall, length = length, color = c, seed = 0.5f });
+        puffs.Add(new Puff { p = p, v = v.sqrMagnitude > 1e-4f ? v : along * 0.01f, born = Time.time, life = life, size0 = size, size1 = size, glow = glow, fall = fall, length = length, floor = floor, color = c, seed = 0.5f });
     }
 
     // An empty case thrown out of a gun.
@@ -244,25 +250,132 @@ public class Guns : MonoBehaviour
         for (int i = 0; i < 3; i++) Add(p + n * 0.1f, n * UnityEngine.Random.Range(0.6f, 2.2f) * size + UnityEngine.Random.insideUnitSphere * size, UnityEngine.Random.Range(0.5f, 1.1f), 0.1f * size, 0.6f * size, 0f, c);
     }
 
+    // Is this point on open water, not more than 'above' metres over it? level = height of the water there.
+    static bool OnWater(Vector3 p, float above, out float level)
+    {
+        var t = CDLODTerrain.Instance;
+        level = t.WaterLevel(p);
+        return t.GroundHeight(p) < level - 0.4f && p.y < level + above;
+    }
+
+    static readonly Color Water = new Color(0.86f, 0.9f, 0.93f, 0.85f), Mist = new Color(0.9f, 0.93f, 0.95f, 0.42f), Column = new Color(0.9f, 0.93f, 0.95f, 0.6f);
+
+    // A bomb or shell in the water: a white column thrown up, water falling back, mist rolling out along the water,
+    // and foam left behind.
+    void WaterBlast(Vector3 p, float radius, float level)
+    {
+        Vector3 s = new Vector3(p.x, level, p.z);
+        float k = Mathf.Clamp(radius / 30f, 0.12f, 1.5f), top = 70f * k;      // k = 1: a Mk 82, about 70 m of water
+        Sound(radius >= 20f ? 2 : 3, s, 0.6f + 0.4f * Mathf.Min(k, 1f));
+        if (k > 0.5f) Sound(6, s, 0.5f);
+        Add(s + Vector3.up * 0.5f, Vector3.zero, 0.06f, radius * 0.12f, radius * 0.35f, 1f, new Color(5f, 4.2f, 3f, 0.45f));   // a short flash under the water
+        float big = Mathf.Min(k, 1f);
+        // Thin jets of water thrown up, falling back
+        int jets = Mathf.RoundToInt(Mathf.Lerp(24f, 240f, big));
+        for (int i = 0; i < jets; i++)
+        {
+            Vector2 c = UnityEngine.Random.insideUnitCircle;
+            Vector3 d = new Vector3(c.x * 0.42f, 1f, c.y * 0.42f).normalized;
+            float up = Mathf.Sqrt(2f * 9.81f * top * UnityEngine.Random.Range(0.2f, 1f));
+            Streak(s + new Vector3(c.x, 0f, c.y) * radius * 0.12f, d * up, 2f * up * d.y / 9.81f, UnityEngine.Random.Range(0.25f, 0.7f) * k + 0.08f,
+                UnityEngine.Random.Range(4f, 12f) * k + 0.5f, 0f, 9.81f, Water, d, level);
+        }
+        // The body of the column: white spray rising with the water, slowing down near the top
+        int body = Mathf.RoundToInt(14f + 50f * big);
+        for (int i = 0; i < body; i++)
+        {
+            float f = UnityEngine.Random.value;
+            Vector2 c = UnityEngine.Random.insideUnitCircle * radius * 0.12f;
+            Add(s + new Vector3(c.x, radius * 0.08f, c.y), new Vector3(c.x * (0.3f + 2.2f * f), top * f * 0.9f, c.y * (0.3f + 2.2f * f)), UnityEngine.Random.Range(4f, 8f) * Mathf.Sqrt(k),
+                radius * 0.06f, radius * UnityEngine.Random.Range(0.18f, 0.32f) * (0.7f + f), 0f, Column, 0f, 0.9f, level);
+        }
+        // When the water falls back, mist rolls out along the water
+        int ring = Mathf.RoundToInt(6f + 22f * big);
+        Color mist = Mist; mist.a *= Mathf.Clamp01(k * 1.2f);
+        for (int i = 0; i < ring; i++)
+        {
+            float a = (i + UnityEngine.Random.value * 0.6f) * Mathf.PI * 2f / ring;
+            Vector3 o = new Vector3(Mathf.Cos(a), 0.04f, Mathf.Sin(a));
+            Add(s + o * radius * 0.3f + Vector3.up * (radius * 0.12f), o * UnityEngine.Random.Range(8f, 14f) * Mathf.Sqrt(k), UnityEngine.Random.Range(5f, 9f),
+                radius * 0.15f, radius * 0.6f, 0f, mist, (1.4f + UnityEngine.Random.Range(0f, 1.2f)) * Mathf.Sqrt(k), 0.35f, level);
+        }
+        if (SeaFoam.Instance) SeaFoam.Instance.Splash(s, radius * 0.3f, radius * 1.4f, 70f * Mathf.Sqrt(k));
+    }
+
+    // A bullet in the water: a little white spurt and a ring of foam.
+    void Spurt(Vector3 p, float size)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            Vector3 d = (Vector3.up + UnityEngine.Random.insideUnitSphere * 0.35f).normalized;
+            float up = UnityEngine.Random.Range(2.5f, 5.5f) * size;
+            Streak(p, d * up, 2f * up * d.y / 9.81f, 0.04f * size, 0.3f * size, 0f, 9.81f, Water, d, p.y);
+        }
+        Add(p, Vector3.up * 1.5f * size, 0.8f, 0.15f * size, 0.7f * size, 0f, Mist, 0f, 2f, p.y);
+        if (SeaFoam.Instance && (p - cam.transform.position).sqrMagnitude < 250000f) SeaFoam.Instance.Splash(p, 0.3f * size, 1.2f * size, 6f, 0.7f);
+    }
+
+    // Spray thrown up by a ship's bow, or when something hits the water hard. v: where it flies.
+    public void Spray(Vector3 p, Vector3 v, float size)
+    {
+        if ((p - cam.transform.position).sqrMagnitude > 4e6f) return;      // too far away to see
+        float fast = v.magnitude;
+        for (int i = 0; i < 3; i++)
+        {
+            Vector3 d = v + UnityEngine.Random.insideUnitSphere * (fast * 0.35f + 1f);
+            Streak(p, d, Mathf.Max(0.3f, 2f * Mathf.Max(d.y, 0.5f) / 9.81f), 0.07f * size, 0.45f * size, 0f, 9.81f, Water, d.normalized, p.y - 0.6f);
+        }
+        Add(p, v * 0.4f, UnityEngine.Random.Range(0.8f, 1.6f), 0.3f * size, 1.6f * size, 0f, Mist, 0f, 1.2f, p.y - 0.6f);
+    }
+
+    // A bomb: flash, dirt thrown high, a ring of dust along the ground and smoke that stays for a while.
+    void BigBlast(Vector3 p, float radius)
+    {
+        Sound(2, p, 1f); Sound(6, p, 0.7f);
+        Add(p + Vector3.up * 2f, Vector3.zero, 0.15f, radius * 0.6f, radius * 1.3f, 1f, new Color(9f, 7f, 4f, 0.9f));
+        for (int i = 0; i < 70; i++)
+        {
+            Vector3 d = (Vector3.up * UnityEngine.Random.Range(0.6f, 2f) + UnityEngine.Random.insideUnitSphere).normalized;
+            Streak(p, d * UnityEngine.Random.Range(0.6f, 1.9f) * radius, UnityEngine.Random.Range(1.2f, 3.5f), UnityEngine.Random.Range(0.2f, 0.5f), UnityEngine.Random.Range(0.6f, 1.6f), 0f, 9.81f, new Color(0.20f, 0.16f, 0.12f, 1f), d);
+        }
+        for (int i = 0; i < 26; i++)
+            Cloud(p + UnityEngine.Random.insideUnitSphere * 2f, Vector3.up * UnityEngine.Random.Range(0.3f, 3f) * radius + UnityEngine.Random.insideUnitSphere * radius * 0.6f, UnityEngine.Random.Range(7f, 14f), radius * 0.25f, radius * UnityEngine.Random.Range(0.6f, 0.9f), new Color(0.22f, 0.19f, 0.16f, 0.95f));
+        for (int i = 0; i < 36; i++)
+        {
+            float a = i * Mathf.PI / 18f;
+            Cloud(p + Vector3.up, new Vector3(Mathf.Cos(a), 0.06f, Mathf.Sin(a)) * radius * UnityEngine.Random.Range(2f, 3f), UnityEngine.Random.Range(4f, 8f), radius * 0.15f, radius * 0.55f, new Color(0.48f, 0.43f, 0.36f, 0.7f));
+        }
+        for (int i = 0; i < 14; i++)
+            Cloud(p + UnityEngine.Random.insideUnitSphere * radius * 0.2f + Vector3.up * 3f, Vector3.up * UnityEngine.Random.Range(2f, 6f) + UnityEngine.Random.insideUnitSphere * 2f, UnityEngine.Random.Range(14f, 24f), radius * 0.35f, radius * 0.9f, new Color(0.14f, 0.13f, 0.12f, 0.8f));
+    }
+
     public void Explode(Vector3 p, float radius, float damage, int team, object owner, object direct = null)
     {
-        if (radius >= 4f)
-        {
-            Sound(3, p, 1f);
-            for (int i = 0; i < 8; i++) Add(p + UnityEngine.Random.insideUnitSphere * radius * 0.12f, UnityEngine.Random.insideUnitSphere * radius * 0.6f + Vector3.up * 2f, UnityEngine.Random.Range(0.25f, 0.5f), radius * 0.1f, radius * 0.4f, 1f, new Color(5f, 2.2f, 0.6f, 0.9f));
-            for (int i = 0; i < 14; i++) Add(p + UnityEngine.Random.insideUnitSphere * radius * 0.25f, UnityEngine.Random.insideUnitSphere * radius * 0.35f + Vector3.up * UnityEngine.Random.Range(0.5f, 4f), UnityEngine.Random.Range(2f, 4.5f), radius * 0.15f, radius * 0.55f, 0f, new Color(0.16f, 0.15f, 0.14f, 0.6f));
-        }
+        if (OnWater(p, Mathf.Max(1.5f, radius * 0.1f), out float level)) WaterBlast(p, radius, level);
         else
         {
-            Add(p, Vector3.zero, 0.12f, radius * 0.2f, radius * 0.5f, 1f, new Color(5f, 3f, 1f, 0.9f));
-            Dust(p, Vector3.up, radius * 0.6f, new Color(0.35f, 0.32f, 0.28f, 0.5f));
+            if (radius >= 4f)
+            {
+                Sound(3, p, 1f);
+                for (int i = 0; i < 8; i++) Add(p + UnityEngine.Random.insideUnitSphere * radius * 0.12f, UnityEngine.Random.insideUnitSphere * radius * 0.6f + Vector3.up * 2f, UnityEngine.Random.Range(0.25f, 0.5f), radius * 0.1f, radius * 0.4f, 1f, new Color(5f, 2.2f, 0.6f, 0.9f));
+                for (int i = 0; i < 14; i++) Add(p + UnityEngine.Random.insideUnitSphere * radius * 0.25f, UnityEngine.Random.insideUnitSphere * radius * 0.35f + Vector3.up * UnityEngine.Random.Range(0.5f, 4f), UnityEngine.Random.Range(2f, 4.5f), radius * 0.15f, radius * 0.55f, 0f, new Color(0.16f, 0.15f, 0.14f, 0.6f));
+            }
+            if (radius >= 20f) BigBlast(p, radius);
+            else if (radius < 4f)
+            {
+                Add(p, Vector3.zero, 0.12f, radius * 0.2f, radius * 0.5f, 1f, new Color(5f, 3f, 1f, 0.9f));
+                Dust(p, Vector3.up, radius * 0.6f, new Color(0.35f, 0.32f, 0.28f, 0.5f));
+            }
         }
+        if (Destruction.Instance) Destruction.Instance.Blast(p, radius, damage);
+        bool any = false;
         foreach (var s in Battle.Soldiers)
         {
             if (s == null || s.Dead || ReferenceEquals(s, direct)) continue;
             float d = Vector3.Distance(p, s.Chest);
-            if (d < radius) { s.Hurt(damage * (1f - d / radius), team, owner, (s.Chest - p).normalized); Mark(owner, s); }
+            if (d < radius) { s.Hurt(damage * (1f - d / radius), team, owner, (s.Chest - p).normalized); Mark(owner, s); any |= s.team == 2; }
         }
+        if (any && direct == null && radius < 20f) Stats.Hit(owner);          // a shell that landed close enough. Bombs are not shots
         var v = VehicleSelect.Instance ? VehicleSelect.Instance.Current : null;
         if (!v || ReferenceEquals(v, direct) || VehicleSelect.Instance.IsOpen) return;
         float dv = Mathf.Max(0f, Vector3.Distance(p, v.HitBoxPoint(p)));
@@ -273,20 +386,18 @@ public class Guns : MonoBehaviour
     {
         float dt = Time.deltaTime;
         if (dt <= 0f) return;
+        if (bullets.Count > 0) WhereIsEverybody();
         for (int i = bullets.Count - 1; i >= 0; i--)
         {
             var b = bullets[i];
             b.age += dt;
             bool gone = b.age > b.life;
-            float far = b.v.magnitude * dt;
-            int steps = Mathf.Clamp(Mathf.CeilToInt(far / 7f), 1, 12);
-            float h = dt / steps;
-            for (int k = 0; k < steps && !gone; k++)
+            if (!gone)
             {
-                Vector3 next = b.p + b.v * h;
-                b.v += Vector3.down * (b.weapon.gravity * h);
+                Vector3 next = b.p + b.v * dt + Vector3.down * (0.5f * b.weapon.gravity * dt * dt);
                 gone = Step(ref b, next);
                 b.p = next;
+                b.v += Vector3.down * (b.weapon.gravity * dt);
             }
             b.shown = Vector3.Lerp(b.shown + b.v * dt, b.p, 1f - Mathf.Exp(-dt * 12f));       // leaves the barrel, then joins the true path
             if (b.weapon.blast >= 8f && b.weapon.speed < 300f && !gone) Add(b.p, Vector3.up * 0.3f, 1.4f, 0.15f, 0.7f, 0f, new Color(0.75f, 0.75f, 0.75f, 0.4f));
@@ -296,11 +407,22 @@ public class Guns : MonoBehaviour
         for (int i = 0; i < puffs.Count; i++)
         {
             var p = puffs[i];
+            if (Time.time < p.born) continue;                  // not there yet
             p.p += p.v * dt;
             if (p.length > 0f) p.v += Vector3.down * (p.fall * dt);
-            else p.v *= Mathf.Exp(-dt * 2f);
+            else p.v *= Mathf.Exp(-dt * p.fall);
             puffs[i] = p;
         }
+    }
+
+    // Places of all soldiers, looked up once per frame instead of once per bullet.
+    struct Person { public Infantry who; public Vector3 feet; public float height; }
+    readonly List<Person> people = new List<Person>();
+    void WhereIsEverybody()
+    {
+        people.Clear();
+        foreach (var s in Battle.Soldiers)
+            if (!s.Dead) people.Add(new Person { who = s, feet = s.transform.position, height = s.Height });
     }
 
     // True when the bullet stops.
@@ -309,12 +431,26 @@ public class Guns : MonoBehaviour
         Vector3 from = b.p, d = to - from;
         float len = Mathf.Max(d.magnitude, 1e-4f);
 
+        // Buildings and ground
+        float end = Destruction.Hit(from, to, out Vector3 wall, out Vector3 n, out int building, out float tw) ? tw : 2f;
+        var terrain = CDLODTerrain.Instance;
+        var o = FloatingOrigin.Instance;
+        float tg = Ground.Meets(o.ToMap(from), o.ToMap(to), 7f, 0f, 1, 0f, terrain.settings);
+        bool land = tg <= 1f && tg < end;
+        if (land) end = tg;
+
         // People
-        Infantry hit = null; float at = 2f;
-        foreach (var s in Battle.Soldiers)
+        Infantry hit = null;
+        float at = Mathf.Min(end, 2f);
+        foreach (var s in people)
         {
-            if (s.Dead || ReferenceEquals(s, b.owner)) continue;
-            if (Body(from, d, s.transform.position, s.Height, 0.34f, out float t) && t < at) { at = t; hit = s; }
+            if (ReferenceEquals(s.who, b.owner)) continue;
+            // Far from the whole path?
+            float px = s.feet.x - from.x, pz = s.feet.z - from.z, reach = len + 3f;
+            if (px * px + pz * pz > reach * reach || s.who.Dead) continue;
+            if (!Body(from, d, s.feet, s.height + 0.4f, 2f, out float near) || near > end) continue;
+            if (Body(from, d, s.feet, s.height, 0.34f, out float t) && t < at) { at = t; hit = s.who; }
+            else if (b.team != s.who.team && b.age > 0f) s.who.Whizz();
         }
         // The player
         var sel = VehicleSelect.Instance;
@@ -335,26 +471,20 @@ public class Guns : MonoBehaviour
             hit.Hurt(b.weapon.damage * (head ? 3f : 1f), b.team, b.owner, d / len);
             Dust(p, -d / len, 0.3f, new Color(0.35f, 0.08f, 0.06f, 0.6f));
             Hits++;
+            if (hit.team == 2) Stats.Hit(b.owner);
             Mark(b.owner, hit);
             return true;
         }
-
-        // Buildings and ground
-        if (Solids.Wall(to, out _, out Vector3 n)) { Land(b, from + d * 0.5f, n, false); return true; }
-        float ground = CDLODTerrain.Instance.GroundHeight(to);
-        float water = CDLODTerrain.Instance.settings.seaLevel;
-        if (to.y < Mathf.Max(ground, water))
+        if (end > 1f) return false;
+        if (land)
         {
-            Vector3 lo = from, hi = to;
-            for (int i = 0; i < 4; i++)
-            {
-                Vector3 m = (lo + hi) * 0.5f;
-                if (m.y < Mathf.Max(CDLODTerrain.Instance.GroundHeight(m), water)) hi = m; else lo = m;
-            }
-            Land(b, lo, Vector3.up, ground < water);
+            Vector3 p = from + d * tg;
+            Land(b, p, Vector3.up, terrain.GroundHeight(p) < terrain.WaterLevel(p) - 0.05f);
             return true;
         }
-        return false;
+        Land(b, wall, n, false);
+        if (b.weapon.blast <= 0f && Destruction.Instance) Destruction.Instance.AddPit(wall, n, building);
+        return true;
     }
 
     void Land(in Bullet b, Vector3 p, Vector3 n, bool water)
@@ -363,59 +493,53 @@ public class Guns : MonoBehaviour
         else
         {
             if (!water && Mathf.Abs(n.y) < 0.5f) Sparks(p, n, 4);          // walls
-            Dust(p, n, water ? 0.9f : 0.6f, water ? new Color(0.8f, 0.85f, 0.9f, 0.6f) : new Color(0.42f, 0.36f, 0.28f, 0.55f));
+            if (water) Spurt(p, 1f + b.weapon.damage / 100f);
+            else Dust(p, n, 0.6f, new Color(0.42f, 0.36f, 0.28f, 0.55f));
         }
     }
 
-    // Does a short path pass through a standing person?
+    // Where a path first goes through a standing person (t, 0..1).
     public static bool Body(Vector3 from, Vector3 d, Vector3 feet, float height, float radius, out float t)
     {
-        var a = new Vector2(from.x - feet.x, from.z - feet.z);
-        var v = new Vector2(d.x, d.z);
-        t = Mathf.Clamp01(-Vector2.Dot(a, v) / Mathf.Max(Vector2.Dot(v, v), 1e-6f));
-        if ((a + v * t).sqrMagnitude > radius * radius) return false;
-        float y = from.y + d.y * t - feet.y;
-        return y > 0f && y < height;
+        t = 0f;
+        float x = from.x - feet.x, z = from.z - feet.z, vv = d.x * d.x + d.z * d.z, xv = x * d.x + z * d.z, t0 = 0f, t1 = 1f;
+        if (vv > 1e-8f)
+        {
+            float under = xv * xv - vv * (x * x + z * z - radius * radius);
+            if (under < 0f) return false;
+            float root = Mathf.Sqrt(under);
+            t0 = Mathf.Max(0f, (-xv - root) / vv); t1 = Mathf.Min(1f, (-xv + root) / vv);
+        }
+        else if (x * x + z * z > radius * radius) return false;
+        float y = from.y - feet.y;
+        if (Mathf.Abs(d.y) > 1e-6f)
+        {
+            float a = -y / d.y, b = (height - y) / d.y;
+            t0 = Mathf.Max(t0, Mathf.Min(a, b)); t1 = Mathf.Min(t1, Mathf.Max(a, b));
+        }
+        else if (y < 0f || y > height) return false;
+        t = t0;
+        return t0 <= t1;
     }
 
     // Where a straight look from here lands.
     public static Vector3 LookPoint(Vector3 from, Vector3 dir, float most = 2500f)
     {
-        float t = 1f, last = 0f;
-        var terrain = CDLODTerrain.Instance;
-        while (t < most)
-        {
-            Vector3 p = from + dir * t;
-            foreach (var s in Battle.Soldiers)
-                if (!s.Dead && Body(from + dir * last, dir * (t - last), s.transform.position, s.Height, 0.4f, out float k)) return from + dir * (last + (t - last) * k);
-            if (p.y < terrain.SurfaceHeight(p) || Solids.Wall(p, out _, out _))
-            {
-                float lo = last, hi = t;
-                for (int i = 0; i < 6; i++)
-                {
-                    float m = (lo + hi) * 0.5f;
-                    Vector3 q = from + dir * m;
-                    if (q.y < terrain.SurfaceHeight(q) || Solids.Wall(q, out _, out _)) hi = m; else lo = m;
-                }
-                return from + dir * hi;
-            }
-            last = t;
-            t += Mathf.Max(1.5f, t * 0.03f);
-        }
-        return from + dir * most;
+        Vector3 d = dir * most, to = from + d;
+        var o = FloatingOrigin.Instance;
+        float t = Mathf.Min(1f, Ground.Meets(o.ToMap(from), o.ToMap(to), 1.5f, 0.03f, 1, 0f, CDLODTerrain.Instance.settings));
+        if (Destruction.Hit(from, from + d * t, out Vector3 wall, out _, out _, out float k)) t *= k;
+        foreach (var s in Battle.Soldiers)
+            if (!s.Dead && Body(from, d * t, s.transform.position, s.Height, 0.4f, out k)) t *= k;
+        return from + d * t;
     }
 
     // Nothing solid between two points.
     public static bool Clear(Vector3 a, Vector3 b)
     {
-        float len = Vector3.Distance(a, b);
-        int n = Mathf.Clamp((int)(len / 9f), 2, 40);
-        for (int i = 1; i < n; i++)
-        {
-            Vector3 p = Vector3.Lerp(a, b, i / (float)n);
-            if (Solids.Wall(p, out _, out _) || p.y < CDLODTerrain.Instance.GroundHeight(p) - 0.2f) return false;
-        }
-        return true;
+        if (Destruction.Hit(a, b, out _, out _, out _)) return false;
+        var o = FloatingOrigin.Instance;
+        return Ground.Meets(o.ToMap(a), o.ToMap(b), Mathf.Max(5f, Vector3.Distance(a, b) / 80f), 0f, 0, -0.2f, CDLODTerrain.Instance.settings) > 1f;
     }
 
     void LateUpdate()
@@ -424,21 +548,23 @@ public class Guns : MonoBehaviour
         foreach (var p in puffs)
         {
             float t = (Time.time - p.born) / p.life;
+            if (t < 0f) continue;
             Color c = p.color;
             if (p.length > 0f)
             {
-                if (p.glow > 0f) c.a *= 1f - t;
-                fx.Add(new Fx { a = p.p, b = p.p + p.v.normalized * p.length, size = p.size0, glow = p.glow, color = c });
+                c.a *= p.glow > 0f ? 1f - t : 1f - t * t;
+                float len = p.glow > 0f ? p.length : Mathf.Max(Mathf.Min(p.length, p.v.magnitude * 0.15f), 0.05f);     // water: blurred by its speed
+                fx.Add(new Fx { a = p.p, b = p.p + p.v.normalized * len, size = p.size0, glow = p.glow, color = c, pad = new Vector3(p.floor, 0f, 0f) });
                 continue;
             }
             c.a *= (1f - t) * Mathf.Clamp01(t * 12f + (p.glow > 0f ? 1f : 0f));
-            fx.Add(new Fx { a = p.p, b = p.p, size = Mathf.Lerp(p.size0, p.size1, Mathf.Sqrt(t)), glow = p.glow, color = c, seed = p.seed });
+            fx.Add(new Fx { a = p.p, b = p.p, size = Mathf.Lerp(p.size0, p.size1, Mathf.Sqrt(t)), glow = p.glow, color = c, seed = p.seed, pad = new Vector3(p.floor, 0f, 0f) });
         }
         foreach (var b in bullets)
         {
             if (!b.tracer || b.age < 0.012f) continue;
             float len = Mathf.Min(b.v.magnitude * 0.018f, 18f);
-            fx.Add(new Fx { a = b.shown - b.v.normalized * len, b = b.shown, size = b.weapon.size, glow = 1f, color = b.team == 2 ? new Vector4(2f, 5f, 1.5f, 0.9f) : new Vector4(6f, 2.6f, 0.8f, 0.9f) });
+            fx.Add(new Fx { a = b.shown - b.v.normalized * len, b = b.shown, size = b.weapon.size, glow = 1f, color = b.team == 2 ? new Vector4(2f, 5f, 1.5f, 0.9f) : new Vector4(6f, 2.6f, 0.8f, 0.9f), pad = new Vector3(-1e9f, 0f, 0f) });
         }
         int count = Mathf.Min(fx.Count, MostFx);
         if (count == 0) return;

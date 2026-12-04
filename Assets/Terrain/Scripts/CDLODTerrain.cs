@@ -51,7 +51,7 @@ public class CDLODTerrain : MonoBehaviour
     ComputeBuffer nodeBuffer;
     MaterialPropertyBlock props;
     Mesh grid;
-    Texture2D climate;
+    Texture2D climate, noise;
     bool warnedFull, prepared;
 
     void Awake()
@@ -68,6 +68,9 @@ public class CDLODTerrain : MonoBehaviour
         nodeBuffer = new ComputeBuffer(MaxNodes, sizeof(float) * 6);
         props = new MaterialPropertyBlock();
         grid = BuildGrid(GridQuads);
+        noise = SurfaceTextures.Noise(256);
+        Shader.SetGlobalTexture("_GroundNoise", noise);
+        foreach (var t in new[] { "_GroundColour", "_GroundShape" }) Shader.SetGlobalTexture(t, material.GetTexture(t));      // for the rocks too
     }
 
     // The slow part. A loading screen runs this step by step before switching the terrain on.
@@ -98,12 +101,13 @@ public class CDLODTerrain : MonoBehaviour
         Streamer = new TerrainTileStreamer(settings, tileSlots, maxTileJobs, maxUploadsPerFrame);
         yield return Streamer.Finish();
         yield return BuildClimate();
+        Ground.Begin();
         prepared = true;
     }
 
     IEnumerator BuildClimate()
     {
-        int ClimateSize = settings.map == 1 ? 4096 : 2048;
+        int ClimateSize = settings.map == 1 ? 1024 : 2048;       // the real map has its own land cover (see TerrainTileStreamer)
         climate = new Texture2D(ClimateSize, ClimateSize, TextureFormat.RGBAHalf, false, true)
         { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
         using (var data = new NativeArray<half4>(ClimateSize * ClimateSize, Allocator.Persistent))
@@ -117,28 +121,33 @@ public class CDLODTerrain : MonoBehaviour
     void OnDestroy()
     {
         Streamer?.Dispose();
+        Ground.End();
         nodeBuffer?.Release();
         if (grid) Destroy(grid);
         if (climate) Destroy(climate);
+        if (noise) Destroy(noise);
     }
 
     // Ground height at a Unity world position, including the sea bed. Within about half a metre of what is drawn nearby.
     public float GroundHeight(Vector3 world)
     {
         double3 p = origin.ToMap(world);
-        float h = TerrainGen.Height(p.x, p.z, settings);
-        return Towns.Deck(p.x, p.z, world.y, h, out float deck) ? deck : h;
+        return Ground.Floor(p.x, p.y, p.z, settings);
     }
 
     // Water height here: the river's if this spot is in a river, otherwise the sea's.
     public float WaterLevel(Vector3 world)
     {
         double3 p = origin.ToMap(world);
-        return Rivers.BankDistance(p.x, p.z, out float level) < Rivers.BankExtra ? Mathf.Max(level, settings.seaLevel) : settings.seaLevel;
+        return Ground.Water(p.x, p.z, settings.seaLevel);
     }
 
     // Ground or water, whichever is higher.
-    public float SurfaceHeight(Vector3 world) => Mathf.Max(GroundHeight(world), WaterLevel(world));
+    public float SurfaceHeight(Vector3 world)
+    {
+        double3 p = origin.ToMap(world);
+        return Ground.Surface(p.x, p.y, p.z, settings);
+    }
 
     void LateUpdate()
     {
@@ -146,12 +155,8 @@ public class CDLODTerrain : MonoBehaviour
 
         // Distance = sideways distance plus ONE height for the whole frame. Neighbouring nodes then always
         // agree on distance, so edges match. The ground is averaged over a wide area so it changes smoothly.
-        float ground = 0f;
-        for (int i = 0; i < 9; i++)
-            ground += SurfaceHeight(c + new Vector3((i % 3 - 1) * 400f, 0, (i / 3 - 1) * 400f)) / 9f;
-        camHeight = Mathf.Max(0f, c.y - ground);
-
         double3 map = origin.ToMap(c);
+        camHeight = Mathf.Max(0f, c.y - Ground.Around(map.x, map.y, map.z, 400, settings));
         Streamer.Tick(map.x, map.z, camHeight, tileRadius);
         Shader.SetGlobalVector("_Beach", settings.map == 1 ? new Vector4(0.7f, 2.2f) : new Vector4(2f, 7f));
         Shader.SetGlobalTexture("_ClimateMap", climate);

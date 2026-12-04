@@ -42,6 +42,40 @@ float SampleHeight(float2 p, float lod)
     return h;
 }
 
+// What covers the land on the real map: x trees, y fields, z built-up, w bare (above 0) or water (below 0). All 0 in the made-up world.
+TEXTURE2D_ARRAY(_CoverAtlas);
+float4 _CoverRules;                    // x = 1: real map
+
+float4 CoverLevel(float2 p, int k)
+{
+    int start = (int)((4194304u - (1u << (uint)(22 - 2 * k))) / 3u);
+    for (; k <= 10; k++)
+    {
+        int dim = 1024 >> k;
+        float tileSize = 512.0 * (float)(1 << k);
+        int2 t = clamp((int2)floor(p / tileSize), 0, dim - 1);
+        uint e = _TileTable[start + t.y * dim + t.x];
+        if (e != 0)
+        {
+            float2 uv = (saturate((p - (float2)t * tileSize) / tileSize) * 64.0 + 0.5) / 65.0;
+            return SAMPLE_TEXTURE2D_ARRAY_LOD(_CoverAtlas, sampler_HeightAtlas, uv, e - 1, 0) * float4(1, 1, 1, 2) - float4(0, 0, 0, 1);
+        }
+        start += dim * dim;
+    }
+    return 0;
+}
+
+float4 SampleCover(float2 p, float lod)
+{
+    if (_CoverRules.x <= 0) return 0;
+    float l = clamp(lod - 1.0, 0.0, 10.0);
+    int k = (int)floor(l);
+    float f = l - k;
+    float4 c = CoverLevel(p, k);
+    if (f > 0) c = lerp(c, CoverLevel(p, min(k + 1, 10)), f);
+    return c;
+}
+
 // Small bumps finer than the 2 m data. Repeats every 4096 m, the same step the origin moves by,
 // so it can use precise positions near the camera. Matches TerrainGen.DetailNoise.
 float DetailHash(int2 i, int period)

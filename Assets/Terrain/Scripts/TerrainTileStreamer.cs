@@ -14,12 +14,12 @@ public class TerrainTileStreamer : IDisposable
     const int BaseTileSize = 512;
 
     class Tile { public int table, slot, lastUsed; public bool pinned; }
-    class Pending { public JobHandle handle; public NativeArray<float> data; }
+    class Pending { public JobHandle handle; public NativeArray<float> data; public NativeArray<Color32> cover; }
 
     readonly TerrainGenSettings settings;
     readonly int maxJobs, maxUploads;
-    readonly Texture2DArray atlas;
-    readonly Texture2D staging;
+    readonly Texture2DArray atlas, coverAtlas;
+    readonly Texture2D staging, coverStaging;
     readonly ComputeBuffer tableBuffer;
     readonly int[] tableStart = new int[DataLevels];
     readonly uint[] table;                       // one entry per possible tile: 0 = absent, else slot + 1
@@ -50,6 +50,10 @@ public class TerrainTileStreamer : IDisposable
         { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
         atlas.Apply(false, true);                // GPU only, frees the CPU copy
         staging = new Texture2D(TileSamples, TileSamples, TextureFormat.RFloat, false, true);
+        coverAtlas = new Texture2DArray(TileJob.CoverSamples, TileJob.CoverSamples, slots, TextureFormat.RGBA32, false, true)
+        { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        coverAtlas.Apply(false, true);
+        coverStaging = new Texture2D(TileJob.CoverSamples, TileJob.CoverSamples, TextureFormat.RGBA32, false, true);
         for (int i = slots - 1; i >= 0; i--) freeSlots.Push(i);
 
         for (int k = PinnedFromLevel; k < DataLevels; k++)
@@ -68,7 +72,7 @@ public class TerrainTileStreamer : IDisposable
             foreach (var kv in pending) all &= kv.Value.handle.IsCompleted;
             if (!all) yield return null;
         }
-        foreach (var kv in pending) { Upload(kv.Key, kv.Value, true); kv.Value.data.Dispose(); }
+        foreach (var kv in pending) { Upload(kv.Key, kv.Value, true); kv.Value.data.Dispose(); kv.Value.cover.Dispose(); }
         pending.Clear();
     }
 
@@ -76,12 +80,13 @@ public class TerrainTileStreamer : IDisposable
     {
         double size = BaseTileSize << k;
         var data = new NativeArray<float>(TileSamples * TileSamples, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+        var cover = new NativeArray<Color32>(TileJob.CoverSamples * TileJob.CoverSamples, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
         var job = new TileJob
         {
             settings = settings, originX = x * size, originZ = z * size,
-            spacing = size / TileQuads, samples = TileSamples, output = data
+            spacing = size / TileQuads, samples = TileSamples, output = data, cover = cover
         };
-        pending[Index(k, x, z)] = new Pending { handle = job.Schedule(), data = data };
+        pending[Index(k, x, z)] = new Pending { handle = job.Schedule(), data = data, cover = cover };
     }
 
     // Wants every tile in a circle around the camera, so turning around never shows blurry ground.
@@ -114,8 +119,9 @@ public class TerrainTileStreamer : IDisposable
             if (finished.Count < maxUploads && kv.Value.handle.IsCompleted) finished.Add(kv.Key);
         foreach (int key in finished)
         {
-            Upload(key, pending[key], false);
-            pending[key].data.Dispose();
+            var done = pending[key];
+            Upload(key, done, false);
+            done.data.Dispose(); done.cover.Dispose();
             pending.Remove(key);
         }
 
@@ -144,6 +150,9 @@ public class TerrainTileStreamer : IDisposable
         staging.SetPixelData(p.data, 0);
         staging.Apply(false);
         Graphics.CopyTexture(staging, 0, 0, atlas, slot, 0);
+        coverStaging.SetPixelData(p.cover, 0);
+        coverStaging.Apply(false);
+        Graphics.CopyTexture(coverStaging, 0, 0, coverAtlas, slot, 0);
         tiles[key] = new Tile { table = key, slot = slot, lastUsed = Time.frameCount, pinned = pinned };
         SetTable(key, (uint)(slot + 1));
     }
@@ -164,6 +173,8 @@ public class TerrainTileStreamer : IDisposable
     void Publish()
     {
         Shader.SetGlobalTexture("_HeightAtlas", atlas);
+        Shader.SetGlobalTexture("_CoverAtlas", coverAtlas);
+        Shader.SetGlobalVector("_CoverRules", new Vector4(settings.map == 1 ? 1f : 0f, 0f));
         Shader.SetGlobalBuffer("_TileTable", tableBuffer);
         Shader.SetGlobalFloat("_HeightScale", settings.heightScale);
         Shader.SetGlobalFloat("_SeaLevel", settings.seaLevel);
@@ -171,10 +182,12 @@ public class TerrainTileStreamer : IDisposable
 
     public void Dispose()
     {
-        foreach (var p in pending.Values) { p.handle.Complete(); p.data.Dispose(); }
+        foreach (var p in pending.Values) { p.handle.Complete(); p.data.Dispose(); p.cover.Dispose(); }
         pending.Clear();
         tableBuffer.Release();
         UnityEngine.Object.Destroy(atlas);
         UnityEngine.Object.Destroy(staging);
+        UnityEngine.Object.Destroy(coverAtlas);
+        UnityEngine.Object.Destroy(coverStaging);
     }
 }

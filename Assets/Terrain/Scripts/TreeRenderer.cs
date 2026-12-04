@@ -37,7 +37,13 @@ public struct PlantJob : IJob
             double2 p = new double2(ox + local.x, oz + local.y);
 
             // Cheap test first: skip spots no height could turn into forest.
-            const float sparse = 0.02f;
+            float sparse = 0.02f;
+            if (settings.map == 1)
+            {
+                float4 cover = TaiwanMap.Cover(p.x, p.y, 2f);
+                climate.z = (cover.x - 0.42f) * 0.55f - (climate.y - 0.45f) * 1.3f;
+                sparse = cover.w < -0.3f ? 0f : 0.02f * (1f - 0.8f * cover.y) * (1f - 0.9f * math.saturate(cover.w));      // few in fields and on stones, none in ponds
+            }
             float most = math.max(sparse, TerrainGen.Forest(p, climate.x, climate.y, climate.z, 1e6f, 0f));
             if (roll > most) continue;
 
@@ -45,7 +51,7 @@ public struct PlantJob : IJob
             if (Towns.RoadEdge(p.x, p.y, true) < 7f || Towns.NearBuilding(p.x, p.y, 3.5f)) continue;
             float h = TerrainGen.Height(p.x, p.y, settings);
             float above = h - settings.seaLevel;
-            if (above < 4f || Towns.InCut(p.x, p.y, h)) continue;
+            if (above < 4f || Towns.InCut(p.x, p.y, h) || Towns.UnderWires(p.x, p.y, h)) continue;
             float temp = TerrainGen.Temperature(climate.x, h, settings.seaLevel);
             float forest = TerrainGen.Forest(p, temp, climate.y, climate.z, h, settings.seaLevel);
             float lone = temp > 0.2f ? sparse : 0f;
@@ -56,7 +62,10 @@ public struct PlantJob : IJob
 
             // A little randomness blends neighbouring biomes instead of leaving a hard line.
             float blend = (bits & 0xFFFFu) / 65535f - 0.5f;
-            int kind = (int)Pick(temp + blend * 0.12f, climate.y + blend * 0.12f, above, pick);
+            TreeKind wanted = Pick(temp + blend * 0.12f, climate.y + blend * 0.12f, above, pick);
+            // Taiwan: woods of broad trees, with a grove of palms here and there
+            if (settings.map == 1 && wanted == TreeKind.Palm && above > 8f + pick * 25f && TerrainGen.DetailNoise(p + 777.0, 256f) < 0.34f - 0.12f * blend) wanted = (bits & 7u) == 0u ? TreeKind.Palm : (bits & 8u) != 0u ? TreeKind.Oak : TreeKind.Shrub;
+            int kind = (int)wanted;
             uint size = (uint)(sizeRoll * 255f);
             output[n++] = new TreeData
             {
@@ -89,14 +98,15 @@ public struct PlantJob : IJob
 [DefaultExecutionOrder(110)]
 public class TreeRenderer : MonoBehaviour
 {
-    const int Pool = 2048, MaxVisible = 2048, Lods = 3;
-    static readonly int[] Capacity = { 30000, 150000, 600000 };
+    const int Pool = 2048, MaxVisible = 2048, Lods = TreeMeshes.Lods, Shadows = Lods - 1;
+    static readonly int[] Capacity = { 4000, 30000, 150000, 600000 };
 
     public Camera cam;
     public Material material;
     public ComputeShader cullShader;
     [Tooltip("How far away trees are drawn, in metres. At most 5500.")]
     public float viewDistance = 5000f;
+    public float closeDistance = 55f;
     public float nearDistance = 200f;
     public float middleDistance = 1200f;
     [Tooltip("How far away trees throw shadows, in metres. Same as the pipeline's shadow distance.")]
@@ -126,11 +136,15 @@ public class TreeRenderer : MonoBehaviour
     readonly ComputeBuffer[] drawBuffers = new ComputeBuffer[Lods];
     readonly GraphicsBuffer[] args = new GraphicsBuffer[Lods];
     readonly MaterialPropertyBlock[] props = new MaterialPropertyBlock[Lods];
-    static readonly int[] ShadowCapacity = { 12000, 120000 };
-    readonly ComputeBuffer[] shadowBuffers = new ComputeBuffer[2];
-    readonly GraphicsBuffer[] shadowArgs = new GraphicsBuffer[2];
-    readonly MaterialPropertyBlock[] shadowProps = new MaterialPropertyBlock[2];
+    static readonly int[] ShadowCapacity = { 4000, 16000, 120000 };
+    readonly ComputeBuffer[] shadowBuffers = new ComputeBuffer[Shadows];
+    readonly GraphicsBuffer[] shadowArgs = new GraphicsBuffer[Shadows];
+    readonly MaterialPropertyBlock[] shadowProps = new MaterialPropertyBlock[Shadows];
     bool missingCells = true, wasLow;
+    TreeHiding hiding;
+
+    // Skip trees hidden behind other things.
+    public bool Hide { get => hiding.on; set => hiding.on = value; }
 
     public int PlantedCells => cells.Count;
     public int PlantedTrees { get; private set; }
@@ -147,6 +161,8 @@ public class TreeRenderer : MonoBehaviour
 
     void Start()
     {
+        PlantTextures.Use();
+        hiding = new TreeHiding(cullShader, cam);
         viewDistance = Mathf.Min(viewDistance, 5500f);          // what the pool has room for
         for (int i = Pool - 1; i >= 0; i--) freeSlots.Push(i);
         slots = new NativeArray<SlotInfo>(Pool, Allocator.Persistent);
@@ -159,7 +175,7 @@ public class TreeRenderer : MonoBehaviour
         for (int l = 0; l < Lods; l++)
         {
             var verts = TreeMeshes.Build(l, out int perTree);
-            meshBuffers[l] = new ComputeBuffer(verts.Length, 32);
+            meshBuffers[l] = new ComputeBuffer(verts.Length, 48);
             meshBuffers[l].SetData(verts);
             drawBuffers[l] = new ComputeBuffer(Capacity[l], 16, ComputeBufferType.Append);
             args[l] = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments | GraphicsBuffer.Target.CopyDestination, 1, GraphicsBuffer.IndirectDrawArgs.size);
@@ -168,7 +184,7 @@ public class TreeRenderer : MonoBehaviour
             props[l].SetBuffer("_TreeVerts", meshBuffers[l]);
             props[l].SetBuffer("_Trees", drawBuffers[l]);
             props[l].SetInt("_VertsPerTree", perTree);
-            if (l == 0) continue;                   // shadows use the two simpler shapes
+            if (l == 0) continue;                   // shadows use the simpler shapes
             int s = l - 1;
             shadowBuffers[s] = new ComputeBuffer(ShadowCapacity[s], 16, ComputeBufferType.Append);
             shadowArgs[s] = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments | GraphicsBuffer.Target.CopyDestination, 1, GraphicsBuffer.IndirectDrawArgs.size);
@@ -189,11 +205,20 @@ public class TreeRenderer : MonoBehaviour
 
     void OnDestroy()
     {
+        hiding?.Release();
         foreach (var p in pending.Values) { p.handle.Complete(); p.data.Dispose(); p.count.Dispose(); }
         if (slots.IsCreated) { slots.Dispose(); visible.Dispose(); casters.Dispose(); found.Dispose(); }
         poolBuffer?.Release(); visibleBuffer?.Release(); shadowCellBuffer?.Release();
         for (int l = 0; l < Lods; l++) { meshBuffers[l]?.Release(); drawBuffers[l]?.Release(); args[l]?.Release(); }
-        for (int s = 0; s < 2; s++) { shadowBuffers[s]?.Release(); shadowArgs[s]?.Release(); }
+        for (int s = 0; s < Shadows; s++) { shadowBuffers[s]?.Release(); shadowArgs[s]?.Release(); }
+    }
+
+    static readonly int[] OutIds = Ids("_Out", Lods), ShadowIds = Ids("_Shadow", Shadows);
+    static int[] Ids(string name, int n)
+    {
+        var ids = new int[n];
+        for (int i = 0; i < n; i++) ids[i] = Shader.PropertyToID(name + i);
+        return ids;
     }
 
     void LateUpdate()
@@ -350,11 +375,11 @@ public class TreeRenderer : MonoBehaviour
         cullShader.SetBuffer(k, "_Pool", poolBuffer);
         cullShader.SetBuffer(k, "_Visible", shadowCellBuffer);
         cullShader.SetVector("_CamPos", c);
-        cullShader.SetVector("_ShadowDistances", new Vector4(150f, shadowDistance, 0, 0));
-        for (int s = 0; s < 2; s++)
+        cullShader.SetVector("_ShadowDistances", new Vector4(180f, shadowDistance, 45f, 0));
+        for (int s = 0; s < Shadows; s++)
         {
             shadowBuffers[s].SetCounterValue(0);
-            cullShader.SetBuffer(k, "_Shadow" + s, shadowBuffers[s]);
+            cullShader.SetBuffer(k, ShadowIds[s], shadowBuffers[s]);
         }
         cullShader.Dispatch(k, PlantJob.MaxTrees / 64, count, 1);
         for (int s = 0; s < 2; s++)
@@ -376,11 +401,12 @@ public class TreeRenderer : MonoBehaviour
         cullShader.SetBuffer(0, "_Visible", visibleBuffer);
         cullShader.SetVectorArray("_Planes", planeVectors);
         cullShader.SetVector("_CamPos", c);
-        cullShader.SetVector("_Distances", new Vector4(nearDistance, middleDistance, viewDistance, 0));
+        cullShader.SetVector("_Distances", new Vector4(nearDistance, middleDistance, viewDistance, closeDistance));
+        hiding.Use(0, c);
         for (int l = 0; l < Lods; l++)
         {
             drawBuffers[l].SetCounterValue(0);
-            cullShader.SetBuffer(0, "_Out" + l, drawBuffers[l]);
+            cullShader.SetBuffer(0, OutIds[l], drawBuffers[l]);
         }
         cullShader.Dispatch(0, PlantJob.MaxTrees / 64, count, 1);
 

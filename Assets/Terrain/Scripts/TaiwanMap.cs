@@ -21,6 +21,8 @@ public static class TaiwanMap
         public UnsafeList<int> tile;           // 64 x 64, -1 = deep sea
         public UnsafeList<ushort> low;         // average of each tile
         public UnsafeList<byte> tree, urban;   // 4096 x 4096, 128 m
+        public UnsafeList<byte> cover;         // what covers the land: tiles of 512 x 512 squares of 16 m, two squares per byte
+        public UnsafeList<int> coverTile;      // 64 x 64, -1 = sea
         public int ready;
     }
     class Key { }
@@ -90,11 +92,59 @@ public static class TaiwanMap
     // Share of the land that is built up, 0..1.
     public static float Urban(double x, double z) => shared.Data.ready == 0 ? 0f : Share(shared.Data.urban, x, z);
 
+    // 0 sea, 1 trees, 2 bushes, 3 grass, 4 fields, 5 built-up, 6 bare, 7 snow, 8 water, 9 wetland, 10 mangroves
+    static int CoverAt(int x, int z, in Data d)
+    {
+        if ((uint)x >= 32768u || (uint)z >= 32768u) return 0;
+        int t = d.coverTile[(z >> 9) * Tiles + (x >> 9)];
+        if (t < 0) return 0;
+        byte b = d.cover[t * 131072 + (z & 511) * 256 + ((x & 511) >> 1)];
+        return (x & 1) == 0 ? b & 15 : b >> 4;
+    }
+
+    // Trees, fields, built-up, and bare (above 0) or water (below 0)
+    static float4 Weights(int c)
+    {
+        if (c == 1 || c == 10) return new float4(1f, 0f, 0f, 0f);
+        if (c == 2) return new float4(0.35f, 0f, 0f, 0f);
+        if (c == 4) return new float4(0f, 1f, 0f, 0f);
+        if (c == 5) return new float4(0f, 0f, 1f, 0f);
+        if (c == 6 || c == 7) return new float4(0f, 0f, 0f, 1f);
+        if (c == 8) return new float4(0f, 0f, 0f, -1f);
+        return 0f;
+    }
+
+    // What covers the land around a spot, averaged over about the given distance.
+    public static float4 Cover(double x, double z, float spacing)
+    {
+        ref Data d = ref shared.Data;
+        if (d.ready == 0) return 0f;
+        if (d.coverTile.Length == 0) return new float4(Share(d.tree, x, z), 0f, Share(d.urban, x, z), 0f);
+        if (spacing <= 16f)
+        {
+            double gx = x / 16.0 - 0.5, gz = z / 16.0 - 0.5;
+            int ix = (int)math.floor(gx), iz = (int)math.floor(gz);
+            float fx = (float)(gx - ix), fz = (float)(gz - iz);
+            return math.lerp(math.lerp(Weights(CoverAt(ix, iz, d)), Weights(CoverAt(ix + 1, iz, d)), fx),
+                             math.lerp(Weights(CoverAt(ix, iz + 1, d)), Weights(CoverAt(ix + 1, iz + 1, d)), fx), fz);
+        }
+        float4 sum = 0f;
+        for (int i = 0; i < 16; i++)
+        {
+            double px = x + ((i & 3) - 1.5) * spacing * 0.3, pz = z + ((i >> 2) - 1.5) * spacing * 0.3;
+            sum += Weights(CoverAt((int)math.floor(px / 16.0), (int)math.floor(pz / 16.0), d));
+        }
+        return sum / 16f;
+    }
+
+    // Small bumps of the ground end where towns begin. Matches TownDetail in Biome.hlsl.
+    public static float TownDetail(double x, double z) => shared.Data.ready == 0 || shared.Data.coverTile.Length == 0 ? 1f : 1f - math.smoothstep(0.30f, 0.55f, Cover(x, z, 2f).z);
+
     // Warm and wet everywhere, a bit cooler in the north. The satellites say where the forest is.
-    public static float3 Climate(double x, double z)
+    public static float3 Climate(double x, double z, float spacing = 2f)
     {
         const float wet = 0.74f;
-        float tree = shared.Data.ready == 0 ? 0f : Share(shared.Data.tree, x, z);
+        float tree = shared.Data.ready == 0 ? 0f : spacing > 40f || shared.Data.coverTile.Length == 0 ? Share(shared.Data.tree, x, z) : Cover(x, z, spacing).x;
         float t = 0.80f - 0.05f * math.saturate((float)(z / TerrainGen.MapSize));
         return new float3(t, wet, (tree - 0.42f) * 0.55f - (wet - 0.45f) * 1.3f);
     }
@@ -162,10 +212,14 @@ public static class TaiwanMap
         Clear();
         WorldLoader.Say(0.03f, "Reading the shape of Taiwan");
         yield return null;
-        byte[] h = null, l = null;
-        yield return WorldLoader.Thread(() => { h = Read("heights.bin"); l = Read("land.bin"); });
+        byte[] h = null, l = null, v = null;
+        yield return WorldLoader.Thread(() =>
+        {
+            System.Threading.Tasks.Parallel.Invoke(() => h = Read("heights.bin"), () => l = Read("land.bin"),
+                () => { if (File.Exists(Path.Combine(Folder, "cover.bin"))) v = Read("cover.bin"); });
+        });
         int tiles = System.BitConverter.ToInt32(h, 0);
-        MakeRoom(h, tiles);
+        MakeRoom(h, tiles, v);
         using (var raw = new NativeArray<byte>(h, Allocator.Persistent))
         using (var land = new NativeArray<byte>(l, Allocator.Persistent))
         {
@@ -176,7 +230,7 @@ public static class TaiwanMap
         ReadPlaces();
     }
 
-    static void MakeRoom(byte[] h, int tiles)
+    static unsafe void MakeRoom(byte[] h, int tiles, byte[] v)
     {
         ref Data d = ref shared.Data;
         d.height = New<ushort>(tiles * Size * Size); d.tile = New<int>(Tiles * Tiles); d.low = New<ushort>(Tiles * Tiles);
@@ -186,6 +240,15 @@ public static class TaiwanMap
             d.tile[i] = System.BitConverter.ToInt32(h, 4 + i * 4);
             d.low[i] = System.BitConverter.ToUInt16(h, 4 + Tiles * Tiles * 4 + i * 2);
         }
+        int pieces = v == null ? 0 : System.BitConverter.ToInt32(v, 0);
+        d.coverTile = New<int>(v == null ? 0 : Tiles * Tiles);
+        d.cover = New<byte>(pieces * 131072);
+        if (v != null)
+            fixed (byte* p = v)
+            {
+                UnsafeUtility.MemCpy(d.coverTile.Ptr, p + 4, Tiles * Tiles * 4);
+                UnsafeUtility.MemCpy(d.cover.Ptr, p + 4 + Tiles * Tiles * 4, pieces * 131072L);
+            }
         d.ready = 1;
     }
 
@@ -204,7 +267,7 @@ public static class TaiwanMap
     public static void Clear()
     {
         ref Data d = ref shared.Data;
-        if (d.ready != 0) { d.height.Dispose(); d.tile.Dispose(); d.low.Dispose(); d.tree.Dispose(); d.urban.Dispose(); }
+        if (d.ready != 0) { d.height.Dispose(); d.tile.Dispose(); d.low.Dispose(); d.tree.Dispose(); d.urban.Dispose(); d.cover.Dispose(); d.coverTile.Dispose(); }
         d = default;
         Places = null; Signs = null; signPixels = null;
     }
@@ -266,6 +329,21 @@ public static class TaiwanMap
     {
         [ReadOnly] public NativeArray<byte> raw;
         public UnsafeList<Building> list;
+        public UnsafeList<Support> supports;                 // houses must not stand around them
+        [ReadOnly] public NativeParallelMultiHashMap<int, int> near;
+        public NativeReference<int> made;
+
+        bool InTheWay(in Building b, int cell)
+        {
+            if (!near.TryGetFirstValue(cell, out int i, out var it)) return false;
+            do
+            {
+                float2 o = supports[i].pos - b.pos, l = new float2(o.x * b.axis.y - o.y * b.axis.x, math.dot(o, b.axis));
+                if (math.all(math.abs(l) < b.half + (supports[i].kind <= Pylons.Small ? 2.5f : 0.3f))) return true;
+            }
+            while (near.TryGetNextValue(out i, ref it));
+            return false;
+        }
 
         int U(int field, int n, int k)
         {
@@ -275,25 +353,148 @@ public static class TaiwanMap
 
         public void Execute()
         {
-            int n = raw[0] | raw[1] << 8 | raw[2] << 16 | raw[3] << 24, at = 4 + 2048 * 2048 * 2, k = 0;
+            int n = raw[0] | raw[1] << 8 | raw[2] << 16 | raw[3] << 24, at = 4 + 2048 * 2048 * 2, k = 0, done = 0;
             for (int c = 0; c < 2048 * 2048; c++)
             {
                 int m = raw[4 + c * 2] | raw[5 + c * 2] << 8;
+                bool check = m > 0 && near.ContainsKey(c);
                 for (int i = 0; i < m; i++, k++)
                 {
                     float a = raw[at + 12 * n + k] / 255f * math.PI;
                     int style = raw[at + 13 * n + k];
                     var half = new float2(U(2, n, k), U(3, n, k)) * 0.05f;
-                    list[k] = new Building
+                    var b = new Building
                     {
                         pos = new float2((c % 2048) * 256f + U(0, n, k) / 256f, (c / 2048) * 256f + U(1, n, k) / 256f), half = half,
                         axis = new float2(math.sin(a), math.cos(a)), ground = U(4, n, k) * 0.1f, height = U(5, n, k) * 0.1f,
                         roof = style == 0 ? math.min(half.x, half.y) * 0.8f : style == 4 ? math.min(half.x * 0.22f, 3f) : 0f,
                         style = style, seed = math.hash(new int2(k, 91))
                     };
+                    if (!check || !InTheWay(b, c)) list[done++] = b;
                 }
             }
+            // Towers and tubes are solid too
+            for (int i = 0; i < supports.Length; i++)
+            {
+                Support p = supports[i];
+                if (p.kind == Pylons.Frame) continue;
+                list[done++] = new Building
+                {
+                    pos = p.pos, half = p.kind <= Pylons.Small ? p.tall * 0.036f : p.kind == Pylons.Tube ? 0.5f : 0.2f, axis = new float2(-p.side.y, p.side.x),
+                    ground = p.ground, height = p.tall, style = (int)(p.kind == Pylons.Pole ? BuildingStyle.Pole : BuildingStyle.Pylon), seed = math.hash(new int2(i, 17))
+                };
+            }
+            made.Value = done;
         }
+    }
+
+    // --- Power lines ---
+
+    // Puts supports on the ground, and beside roads instead of on them.
+    [BurstCompile(CompileSynchronously = true)]
+    struct SupportJob : IJobParallelFor
+    {
+        public TerrainGenSettings settings;
+        public UnsafeList<Support> list;
+
+        public void Execute(int i)
+        {
+            Support s = list[i];
+            float foot = s.kind <= Pylons.Small ? s.tall * 0.078f : s.kind == Pylons.Tube ? 0.95f : s.kind == Pylons.Frame ? 0.5f : 0.2f, room = foot * 0.75f + 0.5f;
+            float edge = Towns.RoadEdge(s.pos.x, s.pos.y);
+            if (edge < room)
+            {
+                float2 best = s.pos;
+                float most = edge;
+                for (int r = 1; r <= 14 && most < room; r++)
+                    for (int k = 0; k < 16; k++)
+                    {
+                        float2 q = s.pos + new float2(math.sin(k * 0.3927f), math.cos(k * 0.3927f)) * r;
+                        float e = Towns.RoadEdge(q.x, q.y);
+                        if (e > most) { most = e; best = q; }
+                    }
+                s.pos = best;
+            }
+            float g = TerrainGen.Height(s.pos.x, s.pos.y, settings);
+            if (s.kind <= Pylons.Small)
+                for (int k = 0; k < 4; k++)
+                    g = math.min(g, TerrainGen.Height(s.pos.x + (k < 2 ? foot : -foot), s.pos.y + (k % 2 == 0 ? foot : -foot), settings));
+            s.ground = math.max(g, settings.seaLevel - 2f);
+            list[i] = s;
+        }
+    }
+
+    // Lamp posts and wire poles must not stand on another road, and poles not in a house. Kept in bits 16-19 (lamps) and 20-23 (poles) of info.
+    [BurstCompile(CompileSynchronously = true)]
+    struct PostJob : IJobParallelFor
+    {
+        public UnsafeList<RoadSeg> segs;
+        [ReadOnly] public NativeArray<int> none;
+
+        public void Execute(int i)
+        {
+            RoadSeg s = segs[i];
+            bool lit = Posts.Lit(s), poles = Posts.HasPoles(s);
+            if (!lit && !poles) return;
+            float len = math.distance(s.a, s.b);
+            if (len < 0.05f) return;
+            float2 dir = (s.b - s.a) / len, right = new float2(dir.y, -dir.x);
+            uint bits = 0;
+            if (lit)
+            {
+                float gap = Posts.LampGap(s.Class);
+                int k0 = (int)math.ceil(s.along / gap);
+                for (int n = 0; n < 4 && (k0 + n) * gap < s.along + len; n++)
+                {
+                    float t = ((k0 + n) * gap - s.along) / len;
+                    if (Posts.OnRoad(Posts.LampSpot(s, right, t), math.lerp(s.levelA, s.levelB, t), i, 0.45f)) bits |= 1u << 16 + n;
+                }
+            }
+            if (poles)
+            {
+                int k0 = (int)math.ceil(s.along / Posts.PoleGap);
+                for (int n = 0; n < 4 && (k0 + n) * Posts.PoleGap < s.along + len; n++)
+                {
+                    float t = ((k0 + n) * Posts.PoleGap - s.along) / len;
+                    float2 p = Posts.PoleSpot(s, right, t);
+                    if (Posts.OnRoad(p, math.lerp(s.levelA, s.levelB, t), i, 0.4f) || Towns.NearBuilding(p.x, p.y, 0.35f) || Rivers.BankDistance(p.x, p.y, out _) < 1.5f) bits |= 1u << 20 + n;
+                }
+            }
+            if (bits == 0) return;
+            s.info |= bits;
+            segs[i] = s;
+        }
+    }
+
+    static Support[] ReadPower(byte[] p, out PowerSpan[] spans)
+    {
+        int n = System.BitConverter.ToInt32(p, 0), m = System.BitConverter.ToInt32(p, 4);
+        float F(int field, int i) => System.BitConverter.ToSingle(p, 8 + (field * n + i) * 4);
+        var list = new Support[n];
+        for (int i = 0; i < n; i++)
+        {
+            float a = F(2, i);
+            list[i] = new Support { pos = new float2(F(0, i), F(1, i)), side = new float2(math.cos(a), -math.sin(a)), tall = F(3, i), kind = p[8 + n * 16 + i] };
+        }
+        spans = new PowerSpan[m];
+        int at = 8 + n * 17;
+        for (int i = 0; i < m; i++)
+            spans[i] = new PowerSpan { a = System.BitConverter.ToInt32(p, at + i * 4), b = System.BitConverter.ToInt32(p, at + (m + i) * 4), sag = System.BitConverter.ToSingle(p, at + (2 * m + i) * 4) };
+        return list;
+    }
+
+    // Supports come from the map; where they stand is worked out here.
+    static IEnumerator BuildPower(TerrainGenSettings settings)
+    {
+        if (!File.Exists(Path.Combine(Folder, "power.bin"))) yield break;
+        Support[] read = null; PowerSpan[] spans = null;
+        yield return WorldLoader.Thread(() => read = ReadPower(Read("power.bin"), out spans));
+        var list = New<Support>(read.Length);
+        for (int i = 0; i < read.Length; i++) list[i] = read[i];
+        yield return WorldLoader.Wait(new SupportJob { settings = settings, list = list }.Schedule(list.Length, 256));
+        for (int i = 0; i < read.Length; i++) read[i] = list[i];
+        list.Dispose();
+        yield return WorldLoader.Thread(() => Towns.SetPower(read, spans));
     }
 
     // Sorts things into squares. Two passes: count, then fill.
@@ -398,7 +599,7 @@ public static class TaiwanMap
 
     public const int SegGrid = 4096;
 
-    public static IEnumerator BuildTowns()
+    public static IEnumerator BuildTowns(TerrainGenSettings settings)
     {
         WorldLoader.Say(0.28f, "Reading every road in Taiwan");
         yield return null;
@@ -416,11 +617,30 @@ public static class TaiwanMap
             RoadsDone(segs, start, o.Value);
         }
 
+        WorldLoader.Say(0.50f, "Putting up power lines");
+        yield return null;
+        yield return BuildPower(settings);
+
         WorldLoader.Say(0.52f, "Building cities");
         yield return null;
         yield return WorldLoader.Thread(() => b = Read("buildings.bin"));
-        var houses = New<Building>(System.BitConverter.ToInt32(b, 0));
-        using (var raw = new NativeArray<byte>(b, Allocator.Persistent)) yield return WorldLoader.Wait(new HouseJob { raw = raw, list = houses }.Schedule());
+        int posts = Towns.Raw.lines != 0 ? Towns.Raw.supports.Length : 0;
+        var houses = New<Building>(System.BitConverter.ToInt32(b, 0) + posts);
+        using (var raw = new NativeArray<byte>(b, Allocator.Persistent))
+        using (var made = new NativeReference<int>(Allocator.Persistent))
+        using (var near = new NativeParallelMultiHashMap<int, int>(math.max(posts * 4, 16), Allocator.Persistent))
+        {
+            for (int i = 0; i < posts; i++)
+            {
+                float2 p = Towns.Raw.supports[i].pos;
+                int2 lo = math.clamp((int2)math.floor((p - 40f) / 256f), 0, 2047), hi = math.clamp((int2)math.floor((p + 40f) / 256f), 0, 2047);
+                for (int z = lo.y; z <= hi.y; z++) for (int x = lo.x; x <= hi.x; x++) near.Add(z * 2048 + x, i);
+            }
+            var none = new UnsafeList<Support>(1, Allocator.Persistent);
+            yield return WorldLoader.Wait(new HouseJob { raw = raw, list = houses, supports = posts > 0 ? Towns.Raw.supports : none, near = near, made = made }.Schedule());
+            none.Dispose();
+            houses.Resize(made.Value);
+        }
         b = null;
         var first = New<int>(SegGrid * SegGrid + 1);
         using (var o = new NativeReference<UnsafeList<int>>(Allocator.Persistent))
@@ -429,6 +649,7 @@ public static class TaiwanMap
             yield return WorldLoader.Wait(new IndexJob { grid = SegGrid, houses = true, list = houses, start = first, output = o }.Schedule());
             HousesDone(houses, first, o.Value);
         }
+        using (var none = new NativeArray<int>(1, Allocator.Persistent)) yield return WorldLoader.Wait(new PostJob { segs = segs, none = none }.Schedule(segs.Length, 4096));
 
         WorldLoader.Say(0.72f, "Putting up road signs");
         yield return null;
@@ -490,10 +711,10 @@ public static class TaiwanMap
     }
 
     // --- Rivers: chains of points, upstream first ---
-    public static IEnumerator ReadRivers(System.Action<int[], float4[]> done)
+    public static IEnumerator ReadRivers(System.Action<int[], float4[], float2[]> done)
     {
-        byte[] r = null;
-        yield return WorldLoader.Thread(() => r = Read("rivers.bin"));
+        byte[] r = null, b = null;
+        yield return WorldLoader.Thread(() => { r = Read("rivers.bin"); b = File.Exists(Path.Combine(Folder, "riverbeds.bin")) ? Read("riverbeds.bin") : null; });
         int n = System.BitConverter.ToInt32(r, 0), total = System.BitConverter.ToInt32(r, 4);
         var counts = new int[n];
         var flat = new float[total * 4];
@@ -501,6 +722,8 @@ public static class TaiwanMap
         System.Buffer.BlockCopy(r, 8 + n * 4, flat, 0, total * 16);
         var pts = new float4[total];
         for (int i = 0; i < total; i++) pts[i] = new float4(flat[i * 4], flat[i * 4 + 1], flat[i * 4 + 2], flat[i * 4 + 3]);
-        done(counts, pts);
+        var beds = new float2[total];
+        for (int i = 0; i < total; i++) beds[i] = b == null ? pts[i].w * 1.1f : new float2(System.BitConverter.ToUInt16(b, i * 4), System.BitConverter.ToUInt16(b, i * 4 + 2)) * 0.1f;
+        done(counts, pts, beds);
     }
 }

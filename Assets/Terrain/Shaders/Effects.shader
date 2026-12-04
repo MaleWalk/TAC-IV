@@ -22,7 +22,7 @@ Shader "Custom/Effects"
             struct Fx { float3 a, b; float size, glow; float4 color; float seed; float3 pad; };    // a == b: round puff, otherwise a streak
             StructuredBuffer<Fx> _Effects;
 
-            struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; float2 uv : TEXCOORD1; float4 color : TEXCOORD2; float2 info : TEXCOORD3; };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; float2 uv : TEXCOORD1; float4 color : TEXCOORD2; float2 info : TEXCOORD3; float2 floor : TEXCOORD4; };
 
             Varyings Vert(uint id : SV_VertexID, uint instance : SV_InstanceID)
             {
@@ -50,6 +50,7 @@ Shader "Custom/Effects"
                 o.uv = c;
                 o.color = f.color;
                 o.info = float2(f.glow, dot(d, d) > 1e-4 ? -1 : f.seed);
+                o.floor = float2(f.pad.x, max(f.size * 0.35, 0.3));        // spray and mist fade out softly at the water
                 return o;
             }
 
@@ -63,7 +64,7 @@ Shader "Custom/Effects"
                     float n = sin(i.uv.x * 5 + i.info.y * 40) * sin(i.uv.y * 6 + i.info.y * 70) * 0.18;
                     a = smoothstep(1, 0.25, r + n);
                 }
-                a *= i.color.a;
+                a *= i.color.a * saturate((i.positionWS.y - i.floor.x) / i.floor.y);
                 float3 cam = GetCameraPositionWS();
                 float3 c = i.color.rgb * lerp(_AmbientTop.rgb + _SunColor.rgb * 0.35 + _Wetness.z * 0.5, 1, saturate(i.info.x));
                 float fog = FogAmount(i.positionWS, cam);

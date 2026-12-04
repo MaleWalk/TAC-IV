@@ -22,7 +22,15 @@ Material:
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _GroundColour:
+        m_Texture: {fileID: 18700000, guid: eadc5c69e8594881b5b17648237bf651, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _GroundShape:
+        m_Texture: {fileID: 18700000, guid: 7f2019d6d46e4bc0b8af152056e91874, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _HazeDistance: 60000

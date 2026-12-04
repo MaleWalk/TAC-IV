@@ -23,11 +23,13 @@ Shader "Custom/Ocean"
             #include "CDLODHeight.hlsl"
             #include "Biome.hlsl"
             #include "Atmosphere.hlsl"
+            #include "SeaFoam.hlsl"
 
             #define WAVES 28
             #define BIG_WAVES 12
             float4 _Waves[WAVES];       // kx, kz, height, speed
             float _WaveTime, _Roughness;
+            TEXTURE2D(_Ripples);        // small ripples that repeat, made by RiverRenderer: rg = slope
 
             struct Varyings
             {
@@ -65,7 +67,7 @@ Shader "Custom/Ocean"
 
             half4 Frag(Varyings i) : SV_Target
             {
-                float2 xz = i.flat;
+                float2 xz = i.flat, gx = ddx(xz), gy = ddy(xz);
                 float3 cam = GetCameraPositionWS();
                 float dist = length(i.positionWS - cam);
                 float pixel = max(fwidth(xz.x), fwidth(xz.y)) + 1e-4;
@@ -73,6 +75,7 @@ Shader "Custom/Ocean"
                 float bottom = SampleHeight(xz + _TerrainOrigin.xy, log2(max(dist, 400) / 400));
                 float depth = max(0, i.positionWS.y - bottom);
                 float calm = lerp(0.15, 1, smoothstep(0, 10, depth));
+                float2 marks = FoamMarks(xz);                  // r = foam left by ships and blasts, g = stirred-up water
 
                 // Wave slopes. Waves smaller than a pixel become roughness instead of sparkle.
                 float2 slope = 0;
@@ -88,6 +91,24 @@ Shader "Custom/Ocean"
                     crest += a * k * s * fade;
                     hidden += 0.5 * a * a * k * k * (1 - fade * fade);
                 }
+
+                // Ripples close by, drifting with the wind; further away they become roughness too
+                float2 wind = normalize(_Waves[0].xy + 1e-5);
+                float ripple = (0.04 + 0.08 * saturate(_Roughness)) * calm, keep = saturate(1.6 - pixel * 6.4);
+                [branch] if (keep > 0)
+                {
+                    // 3.1 m and 1.3 m, sized to fit whole times into 4096 m (also turned), so nothing jumps when the origin moves
+                    const float big = 4096.0 / 1321, small = 4096.0 / 3150;
+                    float2 q1 = (xz - wind * (_WaveTime * 0.5)) / big;
+                    float2 s1 = SAMPLE_TEXTURE2D_GRAD(_Ripples, sampler_LinearRepeat, q1, gx / big, gy / big).rg * 2 - 1;
+                    float2x2 turn = float2x2(0.8, -0.6, 0.6, 0.8);
+                    float2 q2 = (mul(turn, xz) + wind * (_WaveTime * 0.3)) / small;
+                    float2 s2 = SAMPLE_TEXTURE2D_GRAD(_Ripples, sampler_LinearRepeat, q2, mul(turn, gx) / small, mul(turn, gy) / small).rg * 2 - 1;
+                    slope += (s1 * 0.6 + mul(s2, turn) * 0.4) * (ripple * keep);
+                }
+                hidden += 0.5 * ripple * ripple * 0.25 * (1 - keep * keep);
+                float stir = marks.g * 0.0025;        // stirred-up water is rougher; it changes the reflection of the sky, not the sun's
+
                 float3 n = normalize(float3(-slope.x, 1, -slope.y));
                 float3 view = normalize(cam - i.positionWS);
                 if (dot(n, view) < 0.02) n = normalize(n + view * (0.03 - dot(n, view)));
@@ -96,31 +117,42 @@ Shader "Custom/Ocean"
                 float3 sun = _SunColor.rgb * CloudShadow(i.positionWS) * NearShadow(i.positionWS);
                 float3 light = sun * saturate(_SunDirection.y) * 0.45 + _AmbientTop.rgb;
                 float3 shallow = SRGB(0.22, 0.56, 0.58), deep = SRGB(0.04, 0.16, 0.27);
+                if (_CoverRules.x > 0) { shallow = lerp(SRGB(0.40, 0.43, 0.35), SRGB(0.15, 0.36, 0.38), smoothstep(0.5, 12, depth)); deep = SRGB(0.045, 0.15, 0.25); }      // muddy by the coast of Taiwan
                 float3 water = lerp(shallow, deep, 1 - exp(-depth * 0.10)) * light * 0.9;
                 water += SRGB(0.10, 0.32, 0.32) * saturate(crest * 1.5) * light * 0.6;   // glow in wave tops
+                // Sunlight through the tops of the waves, seen when looking towards the sun
+                float toward = pow(saturate(dot(normalize(float3(-view.x, 0.3, -view.z)), _SunDirection.xyz)), 4);
+                water += SRGB(0.08, 0.42, 0.40) * sun * toward * saturate(crest * 3 + 0.15) * smoothstep(-0.02, 0.1, _SunDirection.y) * 0.5;
+                // Stirred-up water is lighter and greener: bubbles under the surface
+                water = lerp(water, SRGB(0.32, 0.55, 0.55) * light, saturate(marks.g * 0.2));
 
-                // Reflection
-                float rough = saturate(sqrt(hidden) * 2);
-                float fresnel = 0.02 + 0.98 * pow(1 - saturate(dot(n, view)), 5) * (1 - 0.55 * rough);
+                // Reflection of the sky
+                float nv = saturate(dot(n, view));
+                float rough = saturate(sqrt(hidden + stir) * 2);
+                float fresnel = 0.02 + 0.98 * pow(1 - nv, 5) * (1 - 0.55 * rough);
                 float3 r = reflect(-view, n);
                 r.y = abs(r.y);
                 float3 color = lerp(water, SkyColor(r), saturate(fresnel));
 
-                // Sun glitter, wider when waves are hidden
+                // The sun on the water: its mirror image, spread out by waves too small to see. Much brighter than anything
+                // around it, so it glows. Measured in sunlight on white ground.
                 float3 hv = normalize(view + _SunDirection.xyz);
-                float nh = saturate(dot(n, hv));
-                float m2 = hidden * 2 + 0.0004;
-                float t2 = (1 - nh * nh) / max(nh * nh, 1e-3);
-                color += sun * min(exp(-t2 / m2) / (12.57 * m2), 10.0) * fresnel * 0.6;
+                float nh = max(dot(n, hv), 1e-3), vh = saturate(dot(view, hv));
+                float m2 = hidden * 2 + 0.0003, nh2 = nh * nh, t2 = (1 - nh2) / nh2;
+                float spread = exp(-t2 / m2) / (PI * m2 * nh2 * nh2);
+                float mirror = 0.02 + 0.98 * pow(1 - vh, 5);
+                float glare = min(mirror * spread * PI / (4 * max(nv, 0.05)), 60.0) * smoothstep(-0.03, 0.05, _SunDirection.y);
+                color += sun * glare;
 
-                // Foam on wave tops and along the shore
+                // Foam: white caps on steep waves in a strong wind, a band along the shore, and what ships and blasts leave
                 float noise = DetailNoise(xz + _WaveTime * 0.4, 4) * 0.5 + DetailNoise(xz - _WaveTime * 0.3, 1) * 0.5 * saturate(1 - dist / 500);
-                float foam = smoothstep(0.17, 0.30, crest + noise * 0.05) * 0.6 * saturate(1 - dist / 5000);
+                float caps = smoothstep(0.13, 0.30, crest + noise * 0.05) * saturate(1 - dist / 5000);
                 float lap = sin(depth * 2.2 + _WaveTime * 1.1 + noise * 2) * 0.5 + 0.5;
-                foam = max(foam, (1 - smoothstep(0.2, 2.2, depth + noise * 0.6)) * (0.45 + 0.4 * lap) * saturate(1 - dist / 12000));
+                float shore = (1 - smoothstep(0.2, 2.2, depth + noise * 0.6)) * (0.45 + 0.4 * lap) * saturate(1 - dist / 12000);
+                float foam = FoamLace(xz, max(max(caps, shore), marks.r), pixel) * 0.95;
                 color = lerp(color, SRGB(0.92, 0.95, 0.96) * light, foam);
 
-                float alpha = saturate(max(max(1 - exp(-depth * 0.35), fresnel), foam));
+                float alpha = saturate(max(max(1 - exp(-depth * (_CoverRules.x > 0 ? 0.6 : 0.35)), fresnel), foam));
                 alpha *= smoothstep(0.0, 0.25, depth);
                 return half4(ApplyFog(color, i.positionWS, cam), alpha);
             }

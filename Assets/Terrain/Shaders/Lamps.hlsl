@@ -2,9 +2,12 @@
 #define LAMPS_INCLUDED
 // Light from street lamps. Lamps near the camera are sorted into squares by RealRoads.cs. Include after Atmosphere.hlsl.
 
-struct Lamp { float3 pos; uint info; };          // info: bits 0-1 rank (see Lamps.shader), bit 2 yellow, bits 8-15 height in decimetres
+struct Lamp { float3 pos; uint info; };          // info: bits 0-1 rank (see Lamps.shader), bit 2 yellow, bit 3 red, bits 8-15 height in decimetres
 StructuredBuffer<Lamp> _LampLights;
 StructuredBuffer<uint> _LampStart, _LampList;
+#ifndef ROADS_INCLUDED
+float4 _ListShift;                               // the lists keep their own origin: add this to their positions
+#endif
 float4 _LampWindow;                              // xy = corner of the first square, z = squares per side (0 = no lamps), w = square size
 
 #define LAMP_REACH 27.0
@@ -24,7 +27,7 @@ float3 LampLight(float3 p, float3 n)
     for (uint i = from; i < to; i++)
     {
         Lamp l = _LampLights[_LampList[i]];
-        float3 v = l.pos - p;
+        float3 v = l.pos + _ListShift.xyz - p;
         float d2 = dot(v, v), reach = saturate(1 - d2 / (LAMP_REACH * LAMP_REACH));
         if (reach <= 0) continue;
         float d = sqrt(max(d2, 1.0));

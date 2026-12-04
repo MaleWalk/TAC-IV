@@ -209,7 +209,7 @@ public class MapTiles
                         double mx = corner.x + (x + 0.5) * mpp, mz = corner.y + (z + 0.5) * mpp;
                         float3 w;
                         float town = 0f;
-                        if (settings.map == 1) { w = TerrainGen.Climate(mx, mz, settings); town = TaiwanMap.Urban(mx, mz); }
+                        if (settings.map == 1) { w = TaiwanMap.Climate(mx, mz, (float)mpp); town = TaiwanMap.Urban(mx, mz); }
                         else
                         {
                             float cx = x / 16f, cz = z / 16f;

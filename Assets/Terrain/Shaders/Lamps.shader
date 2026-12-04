@@ -27,12 +27,13 @@ Shader "Custom/Lamps"
             {
                 static const float2 Corner[6] = { float2(-1, -1), float2(-1, 1), float2(1, -1), float2(1, -1), float2(-1, 1), float2(1, 1) };
                 Lamp l = _LampLights[instance];
-                float3 p = l.pos;
+                float3 p = l.pos + _ListShift.xyz;
                 p.y -= EarthDrop(p.xz, _TerrainCam.xz);
                 float3 view = GetCameraPositionWS() - p;
                 float d = length(view);
                 view /= max(d, 0.01);
 
+                bool red = (l.info & 8u) != 0;                       // warning lights for aircraft blink slowly
                 float level = clamp(log2(max(d, 1.0) / 3500.0), 0, 3), rank = l.info & 3u;
                 float stays = rank >= 3 ? 1 : saturate(rank + 1 - level);
                 float bright = stays * exp2(level * 0.8);
@@ -42,14 +43,14 @@ Shader "Custom/Lamps"
                 bright *= max(small * small / (radius * radius), 0.07 * saturate(2 - d / 30000.0));
 
                 // Seen from above the shade hides part of the lamp
-                bright *= lerp(1, 0.6, saturate(view.y));
+                bright *= red ? (frac(_Time.y * 0.5 + instance * 0.37) < 0.5 ? 1.2 : 0.02) : lerp(1, 0.6, saturate(view.y));
                 float3 right = normalize(cross(float3(0, 1, 0), view) + float3(1e-4, 0, 0)), up = cross(view, right);
                 Varyings o;
                 o.at = Corner[id % 6u];
                 o.positionWS = p + view * 0.4 + (right * o.at.x + up * o.at.y) * (bright > 0 ? radius : 0);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.near = saturate(1.6 - pixel * 1.6 / small * 1.6);
-                o.color = LampColor(l.info) * (bright * 7.0 * _TrueSun.w);
+                o.color = (red ? float3(1.0, 0.05, 0.02) : LampColor(l.info)) * (bright * 7.0 * _TrueSun.w);
                 return o;
             }
 

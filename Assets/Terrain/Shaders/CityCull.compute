@@ -3,6 +3,7 @@
 #include "CDLODHeight.hlsl"
 #include "Biome.hlsl"
 #include "Atmosphere.hlsl"
+#include "Broken.hlsl"
 
 // Picks the buildings that can be seen, every frame. Buildings that are nearly too small to see shrink away instead of vanishing.
 struct Item { float3 pos; float2 axis, halfSize; float height, roof, pitch; uint style, seed; };
@@ -10,6 +11,7 @@ StructuredBuffer<Item> _Items;
 AppendStructuredBuffer<float4> _Out;             // item number, sun 0..1, size 0..1, snow 0..1
 float4 _Planes[6];
 float4 _CamPos;
+float4 _ItemShift;                               // where the list's origin is now
 float4 _CityLimits;                              // x = how far, y = smallest size / distance, z = number of items
 
 [numthreads(64, 1, 1)]
@@ -18,6 +20,8 @@ void Cull(uint3 id : SV_DispatchThreadID)
     uint k = id.x + id.y * 64u * 1024u;
     if (k >= (uint)_CityLimits.z) return;
     Item b = _Items[k];
+    b.pos += _ItemShift.xyz;
+    if (IsBroken(b.seed, b.halfSize.x, b.axis.x)) return;
     float tall = b.height + b.roof;
     float3 mid = b.pos + float3(0, tall * 0.5 - 2, 0);
     mid.y -= EarthDrop(mid.xz, _CamPos.xz);

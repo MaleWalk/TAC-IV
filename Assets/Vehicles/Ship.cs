@@ -14,10 +14,14 @@ public class Ship : Vehicle
     public float turnCircle = 380f;         // smallest turn radius, metres
     public float leanInTurns = 5f;          // degrees
 
-    float throttle, rudder, speed, turnRate, lift, liftSpeed, pitch, pitchSpeed, roll, rollSpeed, heading, blocked, water;
+    float throttle, rudder, speed, turnRate, lift, liftSpeed, pitch, pitchSpeed, roll, rollSpeed, heading, blocked, water, spray;
+    bool wasAground;
     bool testControl;
 
     public float Throttle => throttle;
+    public float Rudder => rudder;                     // -1 left, 1 right
+    public float SpeedNow => speed;
+    public float TurnRate => turnRate;                 // radians per second
     public bool Aground { get; private set; }
     public float WaterDepth { get; private set; }
 
@@ -57,9 +61,9 @@ public class Ship : Vehicle
     {
         throttle = rudder = speed = turnRate = lift = liftSpeed = pitch = pitchSpeed = roll = rollSpeed = 0f;
         heading = face;
-        blocked = 0f;
+        blocked = spray = 0f;
         Velocity = Vector3.zero;
-        Aground = false;
+        Aground = wasAground = false;
         Notice = null;
         water = Terrain.WaterLevel(p);
         p.y = water;
@@ -82,7 +86,7 @@ public class Ship : Vehicle
         }
 
         // Engine and rudder
-        float top = topSpeedKnots / MsToKnots;
+        float top = topSpeedKnots / MsToKnots, before = speed;
         float wantSpeed = throttle * top * (1f - 0.3f * Mathf.Abs(rudder) * Mathf.Clamp01(Mathf.Abs(speed) / top));
         speed = Mathf.Lerp(speed, wantSpeed, 1f - Mathf.Exp(-dt / (speedUpTime * 0.4f)));
         turnRate = Mathf.Lerp(turnRate, rudder * speed / turnCircle, 1f - Mathf.Exp(-dt / (speedUpTime * 0.12f)));
@@ -128,9 +132,41 @@ public class Ship : Vehicle
         Spring(ref roll, ref rollSpeed, wantRoll, pace * 1.2f, dt);
 
         here.y = water + lift;
+        Splashes(here, ahead, right, before, top, river, dt);
         transform.SetPositionAndRotation(here, Quaternion.Euler(0, heading, 0) * Quaternion.Euler(pitch, 0, roll));
         Velocity = move / dt;
         DistanceTravelled += move.magnitude;
+    }
+
+    // Spray at the bow: more when fast, and when the bow comes down onto a wave. A big splash when it runs aground.
+    void Splashes(Vector3 here, Vector3 ahead, Vector3 right, float before, float top, bool river, float dt)
+    {
+        var guns = Guns.Instance;
+        if (!guns) return;
+        Vector3 bow = here + ahead * (length * 0.47f) + Vector3.up * 0.5f;
+        float fast = Mathf.Clamp01(Mathf.Abs(speed) / top), size = width / 14f;
+        if (!river && !Aground && Mathf.Abs(speed) > 2f)
+        {
+            float slam = Mathf.Clamp01(pitchSpeed * 0.35f - 0.2f);
+            spray += dt * (fast * 5f + slam * 25f);
+            while (spray >= 1f)
+            {
+                spray -= 1f;
+                float side = UnityEngine.Random.value < 0.5f ? -1f : 1f;
+                guns.Spray(bow + right * (side * width * 0.25f), right * (side * (2f + 4f * fast)) + Vector3.up * (2f + 4f * fast + 8f * slam) + ahead * (speed * 0.5f),
+                    Mathf.Lerp(1f, 3f, fast) * size);
+            }
+        }
+        if (Aground && !wasAground && Mathf.Abs(before) > 1.5f)
+        {
+            for (int i = 0; i < 8; i++)
+                guns.Spray(bow + right * (UnityEngine.Random.Range(-0.5f, 0.5f) * width), ahead * (Mathf.Abs(before) * 0.8f) + Vector3.up * UnityEngine.Random.Range(4f, 10f)
+                    + right * UnityEngine.Random.Range(-5f, 5f), 3f * size);
+            guns.Sound(6, bow, 0.7f);
+            guns.Sound(5, bow, 0.8f);
+            if (SeaFoam.Instance) SeaFoam.Instance.Splash(bow, width * 0.3f, width * 1.5f, 40f);
+        }
+        wasAground = Aground;
     }
 
     static void Spring(ref float x, ref float v, float target, float pace, float dt)

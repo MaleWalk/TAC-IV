@@ -1,11 +1,15 @@
 #ifndef ROADS_INCLUDED
 #define ROADS_INCLUDED
-// Roads near the camera, sorted into 64 m squares by TownRenderer.cs.
+// Roads near the camera, sorted into squares by TownRenderer.cs. The lists have their own origin: positions are moved there first.
 
 struct RoadPiece { float2 a, b; float halfWidth, along; uint kind, info; };      // tunnels (kind 3): along and info are heights
 StructuredBuffer<RoadPiece> _RoadPieces;
 StructuredBuffer<uint> _RoadStart, _RoadList;
 float4 _RoadWindow;        // xy = corner of the first square, z = squares per side, w = square size
+#ifndef LAMPS_INCLUDED
+float4 _ListShift;
+#endif
+float2 ToRoads(float2 p) { return p - _ListShift.xz; }
 
 bool RoadRange(float2 p, out uint from, out uint to)
 {
@@ -29,6 +33,7 @@ float RoadDistance(float2 p, RoadPiece r, out float t)
 float RoadDetail(float2 p)
 {
     uint from, to;
+    p = ToRoads(p);
     if (!RoadRange(p, from, to)) return 1;
     float e = 1000, t;
     for (uint i = from; i < to; i++)
@@ -95,6 +100,7 @@ float4 RealLines(float x, float h, float along, float px, uint info)
 bool TunnelCut(float3 p)
 {
     uint from, to;
+    p.xz = ToRoads(p.xz);
     if (!RoadRange(p.xz, from, to)) return false;
     float t;
     for (uint i = from; i < to; i++)
@@ -109,58 +115,86 @@ bool TunnelCut(float3 p)
 
 static float RoadIsLit = 0;        // set by PaintRoads: how much of this spot is a road with street lamps
 
-// Paints roads onto ground colour c. px = size of a pixel on the ground, in metres. Returns how much is road.
-float PaintRoads(float2 p, float px, float grain, float snow, inout float3 c)
+// The closest road to a spot.
+struct RoadHit
 {
+    RoadPiece road;
+    float edge;              // distance past its edge, 1000 = none near
+    float pick;              // the same, but for the one that is painted
+    float street;            // distance past the edge of the closest town street
+    float across, along;
+    float2 dir;
+};
+
+RoadHit FindRoad(float2 p)
+{
+    RoadHit o = (RoadHit)0;
+    o.edge = o.pick = o.street = 1000;
     uint from, to;
-    if (!RoadRange(p, from, to)) return 0;
-    float best = 1000, across = 0, along = 0, t;
-    float2 dir = 0;
-    RoadPiece road = (RoadPiece)0;
-    float street = 1000;
-    uint i;
-    for (i = from; i < to; i++)
+    p = ToRoads(p);
+    if (!RoadRange(p, from, to)) return o;
+    float t;
+    for (uint i = from; i < to; i++)
     {
         RoadPiece r = _RoadPieces[_RoadList[i]];
         if ((r.kind & 3u) == 3u) continue;
         float e = RoadDistance(p, r, t) - r.halfWidth;
+        o.edge = min(o.edge, e);
         bool actual = (r.info & 0x8000u) != 0;
-        if (actual ? (r.info & 0x4000u) != 0 && (r.info & 15u) >= 4u && (r.info & 15u) <= 6u : (r.kind & 3u) == 1u) street = min(street, e);
-        if (e >= best - 0.02) continue;
-        best = e; road = r;
+        if (actual ? (r.info & 0x4000u) != 0 && (r.info & 15u) >= 4u && (r.info & 15u) <= 6u : (r.kind & 3u) == 1u) o.street = min(o.street, e);
+        if (e >= o.pick - 0.02) continue;
+        o.pick = e; o.road = r;
         float2 v = r.b - r.a;
         float len = max(length(v), 0.01);
-        dir = v / len;
-        along = r.along + t * len;
-        across = dot(p - r.a, float2(dir.y, -dir.x));
+        o.dir = v / len;
+        o.along = r.along + t * len;
+        o.across = dot(p - r.a, float2(o.dir.y, -o.dir.x));
     }
+    return o;
+}
+
+// Paints roads onto ground colour c. px = size of a pixel on the ground, in metres. tarmac and concrete = their texture here, 1 on average. Returns how much is road.
+float PaintRoads(RoadHit h, float2 p, float px, float grain, float snow, float tarmac, float concrete, inout float3 c)
+{
+    float best = h.pick;
     if (best > 4) return 0;
+    RoadPiece road = h.road;
     float other = 1000;                                          // closest road going another way: no lines at crossings
-    for (i = from; i < to; i++)
+    [branch] if (best < 1 && px < 1.5)
     {
-        RoadPiece r = _RoadPieces[_RoadList[i]];
-        if ((r.kind & 3u) == 3u) continue;
-        float2 d = normalize(r.b - r.a + 1e-4);
-        if (abs(dot(d, dir)) < 0.9) other = min(other, RoadDistance(p, r, t) - r.halfWidth);
+        uint from, to;
+        float t;
+        float2 q = ToRoads(p);
+        if (RoadRange(q, from, to))
+            for (uint i = from; i < to; i++)
+            {
+                RoadPiece r = _RoadPieces[_RoadList[i]];
+                if ((r.kind & 3u) == 3u) continue;
+                float2 d = normalize(r.b - r.a + 1e-4);
+                if (abs(dot(d, h.dir)) < 0.9) other = min(other, RoadDistance(q, r, t) - r.halfWidth);
+            }
     }
-    float2 edge = float2(best, best) / px;
-    float3 verge = SRGB(0.50, 0.47, 0.41) * (1 + grain * 0.3);
+    float3 verge = SRGB(0.47, 0.44, 0.38) * (1 + grain * 0.3) * lerp(1, concrete, 0.7);
     bool isReal = (road.info & 0x8000u) != 0;
-    if (isReal && (road.info & 15u) >= 8u && (road.info & 15u) < 11u && (road.info & 0x4000u) != 0) verge = SRGB(0.50, 0.50, 0.49);
+    if (isReal && (road.info & 15u) >= 8u && (road.info & 15u) < 11u && (road.info & 0x4000u) != 0) verge = SRGB(0.50, 0.50, 0.49) * concrete;
     c = lerp(c, verge, saturate(0.5 - (best - 1.1) / max(px, 0.5)) * 0.8);
-    c = lerp(c, SRGB(0.58, 0.57, 0.55) * (1 + grain * 0.1), saturate(0.5 - (street - 2.2) / px));           // pavement
-    c = lerp(c, SRGB(0.68, 0.67, 0.65), saturate(0.5 - (street - 0.2) / px) * saturate(0.25 / px));         // kerb
+    c = lerp(c, SRGB(0.58, 0.57, 0.55) * concrete * (1 + grain * 0.1), saturate(0.5 - (h.street - 2.2) / px));           // pavement
+    c = lerp(c, SRGB(0.68, 0.67, 0.65), saturate(0.5 - (h.street - 0.2) / px) * saturate(0.25 / px));         // kerb
     float on = saturate(0.5 - best / px);
-    float3 tar = Tarmac(grain);
-    if (isReal && (road.info & 15u) == 11u) tar = SRGB(0.47, 0.42, 0.34) * (1 + grain * 0.3);               // dirt track
-    tar *= 1 - 0.08 * exp(-pow((abs(across) - road.halfWidth * 0.5) / 0.9, 2));                             // worn lanes
+    float3 tar = Tarmac(grain) * tarmac;
+    if (isReal && (road.info & 15u) == 11u) tar = SRGB(0.47, 0.42, 0.34) * (1 + grain * 0.3) * concrete;               // dirt track
+    else
+    {
+        float wheel = exp(-pow((abs(h.across) - road.halfWidth * 0.5) / 0.9, 2));                             // worn lanes
+        tar *= 1 - 0.08 * wheel + 0.10 * smoothstep(0.35, 0.0, abs(best + 0.35)) * concrete;                  // dust along the edge
+    }
     if (isReal)
     {
-        float4 l = RealLines(across, road.halfWidth, along, px, road.info);
-        if (other > 0.8) tar = lerp(tar, l.rgb, l.a);
+        float4 l = RealLines(h.across, road.halfWidth, h.along, px, road.info);
+        if (other > 0.8) tar = lerp(tar, l.rgb * lerp(1, tarmac, 0.4), l.a * 0.92);
     }
     else if (other > 1.2)
-        tar = lerp(tar, SRGB(0.82, 0.81, 0.76), RoadLines(across, road.halfWidth, along, px, (road.kind & 3u) == 0u && street > 1) * step(4.0, road.halfWidth));
+        tar = lerp(tar, SRGB(0.82, 0.81, 0.76) * lerp(1, tarmac, 0.4), RoadLines(h.across, road.halfWidth, h.along, px, (road.kind & 3u) == 0u && h.street > 1) * step(4.0, road.halfWidth));
     tar = lerp(tar, SRGB(0.70, 0.74, 0.79), snow * 0.35);
     c = lerp(c, tar, on);
     uint kind = road.info & 15u;

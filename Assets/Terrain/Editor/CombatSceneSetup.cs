@@ -55,6 +55,8 @@ public static class CombatSceneSetup
         grass.material = Mat("Assets/Terrain/Grass.mat", "Custom/Grass");
         grass.placer = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Terrain/Shaders/GrassPlace.compute");
 
+        var rocks = MakeRocks(cam);
+
         var gi = new GameObject("Realtime GI").AddComponent<RealtimeGI>();
         gi.cam = cam;
         gi.shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Terrain/Shaders/RealtimeGI.compute");
@@ -70,7 +72,7 @@ public static class CombatSceneSetup
         weather.rainMaterial = Mat("Assets/Terrain/Rain.mat", "Custom/Rain");
         weather.boltMaterial = Mat("Assets/Terrain/Lightning.mat", "Universal Render Pipeline/Unlit");
         weather.boltMaterial.SetColor("_BaseColor", new Color(6f, 7f, 10f));
-        MakeVolume();
+        MakeVolume(cam);
         SetUpShadows(trees.shadowDistance);
 
         Vector2 s = terrain.startPosition;
@@ -195,7 +197,7 @@ public static class CombatSceneSetup
         var flow = new GameObject("Main Menu and Loading").AddComponent<GameFlow>();
         flow.cam = cam;
         flow.terrain = terrain;
-        flow.world = new[] { terrain.gameObject, trees.gameObject, ocean.gameObject, rivers.gameObject, towns.gameObject, grass.gameObject, weather.gameObject,
+        flow.world = new[] { terrain.gameObject, trees.gameObject, ocean.gameObject, rivers.gameObject, towns.gameObject, grass.gameObject, rocks.gameObject, weather.gameObject,
                              guns.gameObject, battle.gameObject, select.gameObject, hud.gameObject };
         foreach (var g in flow.world) g.SetActive(false);
         foreach (var v in select.vehicles) v.gameObject.SetActive(false);
@@ -219,8 +221,8 @@ public static class CombatSceneSetup
         AssetDatabase.SaveAssets();
     }
 
-    // Film-like brightness, bloom around bright things and slightly richer colour.
-    static void MakeVolume()
+    // How the picture looks: natural brightness with clear shadows, glow around bright things, a hint of warm light and cool shade.
+    static void MakeVolume(Camera cam)
     {
         const string path = "Assets/Terrain/Picture.asset";
         var p = AssetDatabase.LoadAssetAtPath<VolumeProfile>(path);
@@ -228,21 +230,88 @@ public static class CombatSceneSetup
         {
             p = ScriptableObject.CreateInstance<VolumeProfile>();
             AssetDatabase.CreateAsset(p, path);
-            var tone = p.Add<Tonemapping>();
-            tone.mode.Override(TonemappingMode.ACES);
-            var bloom = p.Add<Bloom>();
-            bloom.threshold.Override(1.1f); bloom.intensity.Override(0.25f); bloom.scatter.Override(0.65f);
-            var colour = p.Add<ColorAdjustments>();
-            colour.postExposure.Override(-0.05f); colour.contrast.Override(2f); colour.saturation.Override(-8f);
-            p.Add<Vignette>().intensity.Override(0.12f);
-            foreach (var c in p.components) { c.hideFlags = HideFlags.HideInInspector | HideFlags.HideInHierarchy; AssetDatabase.AddObjectToAsset(c, p); }
-            EditorUtility.SetDirty(p);
         }
-        if (p.TryGet(out Bloom glow)) { glow.downscale.Override(BloomDownscaleMode.Quarter); glow.maxIterations.Override(5); EditorUtility.SetDirty(glow); }
-        var v = new GameObject("Picture Settings").AddComponent<Volume>();
+        T Part<T>() where T : VolumeComponent
+        {
+            if (!p.TryGet(out T c))
+            {
+                c = p.Add<T>();
+                c.hideFlags = HideFlags.HideInInspector | HideFlags.HideInHierarchy;
+                AssetDatabase.AddObjectToAsset(c, p);
+            }
+            EditorUtility.SetDirty(c);
+            return c;
+        }
+        Part<Tonemapping>().mode.Override(TonemappingMode.Neutral);
+        var glow = Part<Bloom>();
+        glow.threshold.Override(1.0f); glow.intensity.Override(0.30f); glow.scatter.Override(0.70f);
+        glow.downscale.Override(BloomDownscaleMode.Quarter); glow.maxIterations.Override(5); glow.highQualityFiltering.Override(true);
+        var colour = Part<ColorAdjustments>();
+        colour.postExposure.Override(-0.18f); colour.contrast.Override(20f); colour.saturation.Override(0f);
+        Part<WhiteBalance>().temperature.Override(3f);
+        var tones = Part<ShadowsMidtonesHighlights>();
+        tones.shadows.Override(new Vector4(0.97f, 1.0f, 1.06f, 0f)); tones.highlights.Override(new Vector4(1.03f, 1.0f, 0.96f, 0f));
+        var corners = Part<Vignette>();
+        corners.intensity.Override(0.20f); corners.smoothness.Override(0.40f);
+        EditorUtility.SetDirty(p);
+
+        var old = GameObject.Find("Picture Settings");
+        var v = old ? old.GetComponent<Volume>() : new GameObject("Picture Settings").AddComponent<Volume>();
         v.isGlobal = true;
         v.priority = 10f;
         v.sharedProfile = p;
+        var e = v.GetComponent<PictureEffects>();
+        if (!e) e = v.gameObject.AddComponent<PictureEffects>();
+        e.cam = cam;
+        e.material = Mat("Assets/Terrain/SunRays.mat", "Hidden/Custom/SunRays");
+        e.measure = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Terrain/Shaders/Exposure.compute");
+
+        var asset = new SerializedObject(AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset"));
+        asset.FindProperty("m_ColorGradingMode").intValue = (int)ColorGradingMode.HighDynamicRange;
+        asset.ApplyModifiedPropertiesWithoutUndo();
+        EditorUtility.SetDirty(asset.targetObject);
+    }
+
+    static RockRenderer MakeRocks(Camera cam)
+    {
+        var rocks = Object.FindAnyObjectByType<RockRenderer>(FindObjectsInactive.Include);
+        if (!rocks) rocks = new GameObject("Rocks").AddComponent<RockRenderer>();
+        rocks.cam = cam;
+        rocks.material = Mat("Assets/Terrain/Rocks.mat", "Custom/Rocks");
+        rocks.placer = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Terrain/Shaders/RockPlace.compute");
+        return rocks;
+    }
+
+    // Puts the rocks into the scene without building the rest again.
+    [MenuItem("Tools/Terrain/Add Rocks")]
+    public static void AddRocks()
+    {
+        var scene = EditorSceneManager.OpenScene(ScenePath);
+        var rocks = MakeRocks(Camera.main);
+        rocks.gameObject.SetActive(false);
+        var flow = Object.FindAnyObjectByType<GameFlow>();
+        if (!System.Array.Exists(flow.world, g => g == rocks.gameObject))
+        {
+            var list = new System.Collections.Generic.List<GameObject>(flow.world);
+            int at = list.FindIndex(g => g && g.GetComponent<GrassRenderer>());
+            list.Insert(at + 1, rocks.gameObject);
+            flow.world = list.ToArray();
+            EditorUtility.SetDirty(flow);
+        }
+        EditorSceneManager.MarkSceneDirty(scene);
+        EditorSceneManager.SaveScene(scene);
+        AssetDatabase.SaveAssets();
+        Debug.Log("ROCKS world " + string.Join(", ", System.Array.ConvertAll(flow.world, g => g ? g.name : "?")));
+    }
+
+    [MenuItem("Tools/Terrain/Update Picture Settings")]
+    public static void UpdatePicture()
+    {
+        var scene = EditorSceneManager.OpenScene(ScenePath);
+        MakeVolume(Camera.main);
+        EditorSceneManager.MarkSceneDirty(scene);
+        EditorSceneManager.SaveScene(scene);
+        AssetDatabase.SaveAssets();
     }
 
     static void SetUpShadows(float distance)

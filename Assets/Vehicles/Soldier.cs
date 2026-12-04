@@ -28,6 +28,7 @@ public class Soldier : Vehicle
     float groundHeight;
 
     public Trigger Trigger => triggers[weapon];
+    public Trigger Slot(int i) => triggers[i];
     public bool Aiming => aim > 0.5f;
     public float AimAmount => aim;
     public int WeaponIndex => weapon;
@@ -40,6 +41,7 @@ public class Soldier : Vehicle
     public float Spread => Trigger.weapon.spread * 0.7f + Extra * 0.7f;
     float Extra => Mathf.Max(0f, (new Vector2(Velocity.x, Velocity.z).magnitude > 1f ? 1f : 0f) + (aim > 0.5f ? 0f : 0.5f) - (crouch > 0.5f ? 0.15f : 0f));
     public float Yaw => yaw;
+    public bool Crouched => crouch > 0.5f;
     public float SinceHurt => Time.time - hurtAt;
 
     public override Vector3 AimAt => transform.position + Vector3.up * (Tall * 0.7f);
@@ -85,7 +87,7 @@ public class Soldier : Vehicle
             for (int k = 1; k < 12; k++)
             {
                 double2 q = map.xz + new double2(math.sin(a), math.cos(a)) * (k * 2.5);
-                if (Towns.RoadEdge(q.x, q.y) < 3f || Towns.NearBuilding(q.x, q.y, 2f) || Rivers.BankDistance(q.x, q.y, out _) < 5f) continue;
+                if (Ground.RoadEdge(q.x, q.y) < 3f || Ground.Roof(q.x, q.y, 2f) >= 0 || Ground.Bank(q.x, q.y) < 5f) continue;
                 map = new double3(q.x, 0, q.y);
                 break;
             }
@@ -96,7 +98,7 @@ public class Soldier : Vehicle
         return Search(near, 60f, 120000f, (x, z) =>
         {
             float h = MapHeight(x, z);
-            return h > s.seaLevel + 4f && math.abs(MapHeight(x + 4, z) - h) < 1.5f && math.abs(MapHeight(x, z + 4) - h) < 1.5f && Rivers.BankDistance(x, z, out _) > 8f;
+            return h > s.seaLevel + 4f && math.abs(MapHeight(x + 4, z) - h) < 1.5f && math.abs(MapHeight(x, z + 4) - h) < 1.5f && Ground.Bank(x, z) > 8f;
         }, out map);
     }
 
@@ -268,10 +270,10 @@ public class Soldier : Vehicle
         for (int i = 0; i < 2; i++)                                           // slide along walls
         {
             double3 m = FloatingOrigin.Instance.ToMap(p);
-            int b = Towns.FindBuilding(m.x, m.z, Radius, out float2 local);
+            int b = Ground.Solid(m.x, m.y + 0.3, m.z, Radius);
             if (b < 0) break;
             Building w = Towns.GetBuilding(b);
-            if (p.y > w.ground + w.height - 0.3f) break;
+            float2 off = (float2)(m.xz - (double2)w.pos), local = new float2(off.x * w.axis.y - off.y * w.axis.x, math.dot(off, w.axis));
             float2 room = w.half + Radius - math.abs(local), side = new float2(w.axis.y, -w.axis.x);
             float2 push = room.x < room.y ? side * (math.sign(local.x) * room.x) : w.axis * (math.sign(local.y) * room.y);
             p += new Vector3(push.x, 0, push.y);

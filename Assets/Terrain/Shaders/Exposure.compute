@@ -1,0 +1,23 @@
+// How bright the picture is: 16 sums of 32 spots each. The middle counts more. Used by PictureEffects.cs.
+#pragma kernel Measure
+
+Texture2D<float4> _Picture;
+float4 _PictureSize;
+RWStructuredBuffer<float4> _Sums;
+
+[numthreads(16, 1, 1)]
+void Measure(uint3 id : SV_DispatchThreadID)
+{
+    float sum = 0, all = 0;
+    for (uint k = 0; k < 32; k++)
+    {
+        float2 uv = float2((k + 0.5 + (id.x & 1u) * 0.5) / 32.5, (id.x + 0.5) / 16.0);
+        float3 c = _Picture[(uint2)(uv * _PictureSize.xy)].rgb;
+        float l = clamp(dot(c, float3(0.2126, 0.7152, 0.0722)), 0.0005, 3.0);
+        float2 d = (uv - float2(0.5, 0.45)) * float2(1.5, 1.8);
+        float w = exp(-dot(d, d) * 1.6);
+        sum += log2(l) * w;
+        all += w;
+    }
+    _Sums[id.x] = float4(sum, all, 0, 0);
+}

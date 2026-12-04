@@ -18,6 +18,10 @@ public class Battle : MonoBehaviour
     public int Kills { get; private set; }
     public int Alive(int team) { int n = 0; foreach (var s in Soldiers) if (!s.Dead && s.team == team) n++; return n; }
 
+    // Soldiers on their way: one arrives per frame, and one leaves.
+    struct Recruit { public int team, kind; public double2 at, player; }
+    readonly Queue<Recruit> coming = new Queue<Recruit>();
+    readonly Queue<Infantry> leaving = new Queue<Infantry>();
     readonly Dictionary<Infantry, float> dead = new Dictionary<Infantry, float>();
     readonly List<Infantry> done = new List<Infantry>();
     Vehicle current;
@@ -26,18 +30,36 @@ public class Battle : MonoBehaviour
     float nextWave, nextOrders, nextTry;
 
     void Awake() { Instance = this; Soldiers.Clear(); }
+
+    // Builds the models one by one while the player chooses a vehicle.
+    System.Collections.IEnumerator Start()
+    {
+        for (int i = 0; i < Mathf.Max(friendlySquads, enemySquads) * squadSize; i++)
+            for (int team = 1; team <= 2; team++)
+            {
+                if (i >= (team == 1 ? friendlySquads : enemySquads) * squadSize) continue;
+                var cloth = team == 1 ? friendCloth : enemyCloth;
+                if (SoldierModel.Spare(cloth) > i) continue;
+                new SoldierModel(null, cloth, skin, gear, Kind(team, i % squadSize) % 3).GiveBack();
+                yield return null;
+            }
+    }
+
+    // Weapon of the nth soldier in a squad: 0 rifle, 1 machine gun, 2 sniper, 3 rocket launcher.
+    static int Kind(int team, int n) => n == 1 ? 1 : n == 2 && team == 2 ? 3 : n == 3 ? 2 : 0;
     void OnDestroy() => Soldiers.Clear();
 
     public void Died(Infantry s, object by)
     {
         dead[s] = Time.time;
-        if (s.team == 2 && by is Vehicle) Kills++;
+        if (s.team == 2 && by is Vehicle) { Kills++; Stats.Kill(by, s.transform.position); }
     }
 
     public void ClearAll()
     {
-        foreach (var s in Soldiers) if (s) Destroy(s.gameObject);
+        foreach (var s in Soldiers) if (s) { s.gameObject.SetActive(false); leaving.Enqueue(s); }
         Soldiers.Clear();
+        coming.Clear();
         dead.Clear();
         placed = false;
     }
@@ -45,6 +67,7 @@ public class Battle : MonoBehaviour
     void Update()
     {
         float dt = Time.deltaTime;
+        if (leaving.Count > 0) { var gone = leaving.Dequeue(); if (gone) gone.Leave(); }
         var sel = VehicleSelect.Instance;
         if (!on || dt <= 0f || !sel || !sel.Current || sel.IsOpen) return;
         var v = sel.Current;
@@ -53,7 +76,8 @@ public class Battle : MonoBehaviour
         if (v != current) { current = v; Kills = 0; ClearAll(); nextTry = 0f; }
         if (placed && math.distance(here, centre) > (flying ? 6000 : 1100)) ClearAll();
         if (!placed && Time.time > nextTry) { nextTry = Time.time + 3f; Begin(v, here, flying); }
-        if (placed && Alive(2) == 0)
+        Arrive();
+        if (placed && coming.Count == 0 && Alive(2) == 0)
         {
             if (nextWave == 0f) nextWave = Time.time + waveDelay;
             else if (Time.time > nextWave) { nextWave = 0f; Wave(v, here, flying); }
@@ -63,7 +87,7 @@ public class Battle : MonoBehaviour
         // Dead soldiers stay for a while
         done.Clear();
         foreach (var d in dead) if (Time.time > d.Value + 40f) done.Add(d.Key);
-        foreach (var s in done) { dead.Remove(s); Soldiers.Remove(s); if (s) Destroy(s.gameObject); }
+        foreach (var s in done) { dead.Remove(s); Soldiers.Remove(s); if (s) { s.gameObject.SetActive(false); leaving.Enqueue(s); } }
 
         float carSpeed = v is Car ? v.Speed : 0f;
         foreach (var s in Soldiers)
@@ -101,30 +125,36 @@ public class Battle : MonoBehaviour
             float a = math.radians(direction + UnityEngine.Random.Range(-spread, spread)), d = UnityEngine.Random.Range(min, max);
             double2 p = near + new double2(math.sin(a), math.cos(a)) * d;
             if (!Good(p, s)) continue;
-            int made = 0;
-            for (int i = 0; i < squadSize * 3 && made < squadSize; i++)
-            {
-                double2 q = p + (double2)(float2)(UnityEngine.Random.insideUnitCircle * 14f);
-                if (!Good(q, s)) continue;
-                Vector3 at = FloatingOrigin.Instance.ToLocal(new double3(q.x, TerrainGen.Height(q.x, q.y, s), q.y));
-                var man = new GameObject(team == 1 ? "Friendly soldier" : "Enemy soldier").AddComponent<Infantry>();
-                float face = math.degrees((float)math.atan2(near.x - q.x, near.y - q.y)) + (team == 1 ? 180f : 0f);
-                man.transform.SetPositionAndRotation(at, Quaternion.Euler(0, face, 0));
-                man.SetUp(team, made == 1 ? 1 : made == 2 && team == 2 ? 3 : made == 3 ? 2 : 0, this, face);
-                Soldiers.Add(man);
-                made++;
-            }
-            return made;
+            for (int i = 0; i < squadSize; i++) coming.Enqueue(new Recruit { team = team, kind = Kind(team, i), at = p, player = near });
+            return squadSize;
         }
         return 0;
+    }
+
+    // Puts the next soldier on the field.
+    void Arrive()
+    {
+        if (coming.Count == 0) return;
+        var r = coming.Dequeue();
+        var s = CDLODTerrain.Instance.settings;
+        for (int k = 0; k < 8; k++)
+        {
+            double2 q = r.at + (double2)(float2)(UnityEngine.Random.insideUnitCircle * 14f);
+            if (!Good(q, s)) continue;
+            Vector3 at = FloatingOrigin.Instance.ToLocal(new double3(q.x, Ground.Land(q.x, q.y, s, 2f), q.y));
+            var man = new GameObject(r.team == 1 ? "Friendly soldier" : "Enemy soldier") { hideFlags = HideFlags.HideInHierarchy }.AddComponent<Infantry>();
+            float face = math.degrees((float)math.atan2(r.player.x - q.x, r.player.y - q.y)) + (r.team == 1 ? 180f : 0f);
+            man.transform.SetPositionAndRotation(at, Quaternion.Euler(0, face, 0));
+            man.SetUp(r.team, r.kind, this, face);
+            Soldiers.Add(man);
+            return;
+        }
     }
 
     static bool Good(double2 p, in TerrainGenSettings s)
     {
         if (math.any(p < 1000) || math.any(p > TerrainGen.MapSize - 1000)) return false;
-        float h = TerrainGen.Height(p.x, p.y, s);
-        if (h < s.seaLevel + 1.5f || Rivers.BankDistance(p.x, p.y, out _) < 2f || Towns.NearBuilding(p.x, p.y, 1.5f)) return false;
-        return math.abs(TerrainGen.Height(p.x + 3, p.y, s) - h) < 1.8f && math.abs(TerrainGen.Height(p.x, p.y + 3, s) - h) < 1.8f;
+        return Ground.Free(p.x, p.y, 1.5f, 2f, 1.5f, 3f, 1.8f, s) != 0;
     }
 
     // Friends stay near the player. Enemies close in.
@@ -137,7 +167,12 @@ public class Battle : MonoBehaviour
             Vector3 r = UnityEngine.Random.insideUnitSphere * 16f; r.y = 0f;
             float d = Vector3.Distance(s.transform.position, me);
             if (s.team == 1) { if (d > 35f) s.goal = me - v.transform.forward * 4f + r; }
-            else if (!flying && d > 45f) s.goal = s.transform.position + (me - s.transform.position).normalized * Mathf.Min(60f, d - 30f) + r;
+            else if (!flying && d > 45f)
+            {
+                // Enemies patrol towards the area, but do not know exactly where you are
+                Vector3 area = me + r * 4f - s.transform.position;
+                s.goal = s.transform.position + area.normalized * Mathf.Min(60f, Mathf.Max(area.magnitude - 30f, 0f)) + r;
+            }
             else if (Vector3.Distance(s.goal, s.transform.position) < 4f) s.goal = s.transform.position + r * 1.5f;
         }
     }

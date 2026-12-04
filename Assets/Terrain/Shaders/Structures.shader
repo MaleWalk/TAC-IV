@@ -15,13 +15,18 @@ Shader "Custom/Structures"
         #include "Atmosphere.hlsl"
         #include "Roads.hlsl"
         #include "Lamps.hlsl"
-        #pragma multi_compile_local _ _PICKED
+        #include "Broken.hlsl"
+        #pragma multi_compile_local _ _PICKED _DAMAGED
 
         struct Part { float4 unit, offset, normal; };     // unit.w = material, offset.w = how much of the roof height
         struct Item { float3 pos; float2 axis, halfSize; float height, roof, pitch; uint style, seed; };
         StructuredBuffer<Part> _Parts;
         StructuredBuffer<Item> _Items;
+        float4 _ItemShift;                                // where the list's origin is now
         StructuredBuffer<float4> _Seen;                   // from CityCull.compute: item number, sun, size, snow
+        struct Extra { uint first, count; float sink, cut; float2 lean; float hurt, up; };      // from Destruction.cs
+        StructuredBuffer<Extra> _Extra;
+        StructuredBuffer<float4> _Marks;                  // holes: place inside the building, size
         TEXTURE2D_ARRAY(_SignText); SAMPLER(sampler_SignText);
         float4 _SignCells;
 
@@ -36,6 +41,11 @@ Shader "Custom/Structures"
             nointerpolation uint3 info : TEXCOORD5;       // material, style, seed
             float shade : TEXCOORD6;
             float snow : TEXCOORD7;
+            #ifdef _DAMAGED
+            float3 inside : TEXCOORD8;                    // place inside the building
+            nointerpolation uint2 marks : TEXCOORD9;
+            nointerpolation float2 damage : TEXCOORD10;   // height of broken walls, damage 0..1
+            #endif
         };
 
         Varyings Vert(uint id : SV_VertexID, uint instance : SV_InstanceID)
@@ -43,9 +53,20 @@ Shader "Custom/Structures"
             #ifdef _PICKED
             float4 seen = _Seen[instance];
             Item b = _Items[(uint)seen.x];
+            b.pos += _ItemShift.xyz;
             b.height *= seen.z; b.roof *= seen.z;
             #else
             Item b = _Items[instance];
+            b.pos += _ItemShift.xyz;
+            #ifndef _DAMAGED
+            // Broken ones are drawn by Destruction.cs. Thin things turn into soft strips further away (Wires.shader)
+            if (b.style <= 9u && IsBroken(b.seed, b.halfSize.x, b.axis.x) || (b.style == 7u || b.style == 8u) && distance(b.pos, _WorldSpaceCameraPos) > 260)
+            {
+                Varyings none = (Varyings)0;
+                none.positionCS = float4(2, 2, 2, 1);
+                return none;
+            }
+            #endif
             #endif
             if (b.style <= 6u || b.style == 9u)          // no two buildings quite the same size, so walls that touch never fight
             {
@@ -63,6 +84,22 @@ Shader "Custom/Structures"
 
             Varyings o;
             o.local = p;
+            #ifdef _DAMAGED
+            Extra x = _Extra[instance];
+            o.inside = p + float3(0, x.up, 0);
+            o.marks = uint2(x.first, x.count);
+            o.damage = float2(x.cut, x.hurt);
+            if (b.style == 13u) p.y -= b.height * 0.5;
+            if (b.style == 14u)                           // loose pieces tumble
+            {
+                float s = sin(b.roof), k = cos(b.roof);
+                p.y -= b.height * 0.5;
+                p = float3(p.x, p.y * k - p.z * s, p.y * s + p.z * k);
+                n = float3(n.x, n.y * k - n.z * s, n.y * s + n.z * k);
+            }
+            p.xz += x.lean * max(o.inside.y, 0);
+            p.y -= x.sink;
+            #endif
             o.localNormal = v.normal.xyz;
             o.positionWS = b.pos + float3(side.x * p.x + b.axis.x * p.z, p.y, side.y * p.x + b.axis.y * p.z);
             o.normalWS = float3(side.x * n.x + b.axis.x * n.z, n.y, side.y * n.x + b.axis.y * n.z);
@@ -77,6 +114,42 @@ Shader "Custom/Structures"
             o.snow = 1 - smoothstep(0.3, 0.4, SampleClimate(b.pos.xz + _TerrainOrigin.xy, b.pos.y).x);
             #endif
             return o;
+        }
+
+        #ifdef _DAMAGED
+        // x: below 0 = nothing left here. y = distance to the closest hole.
+        float2 HoleEdge(Varyings i)
+        {
+            float3 p = i.inside;
+            if (i.info.y == 13u) return 0.07 * (0.75 + 0.25 * sin(atan2(i.local.y - 0.07, i.local.x) * 5 + i.info.z)) - length(i.local.xy - float2(0, 0.07));
+            if (i.info.y >= 14u) return 100;
+            // Edges follow broken bricks: work in little blocks along the wall
+            float3 cell = float3(0.30, 0.16, 0.30), free = step(abs(i.localNormal), 0.5);
+            float3 q = lerp(p, (floor(p / cell) + 0.5) * cell, free);
+            float wob = 0.4 * sin(dot(q, float3(2.1, 3.3, 1.7))) + 0.3 * sin(dot(q, float3(-4.7, 3.9, 5.1))) + 0.5 * (frac(sin(dot(floor(p / cell * 0.5) * free, float3(12.99, 78.23, 37.72))) * 437.5) - 0.5);
+            float d = 100, soft = 100, keep = i.info.y == 12u ? 0.75 : 1;                      // floors stick out of the hole
+            for (uint k = 0; k < i.marks.y; k++)
+            {
+                float4 m = _Marks[i.marks.x + k];
+                d = min(d, length(q - m.xyz) - m.w * keep * (1 + 0.22 * wob));
+                soft = min(soft, length(p - m.xyz) - m.w * keep * (1 + 0.16 * wob));
+            }
+            float2 block = floor((p.xz + 0.4) / 1.3) * free.xz;
+            float jag = 0.55 * (frac(sin(dot(block, float2(12.99, 78.23)) + i.info.z % 63u) * 437.5) - 0.6) + 0.12 * wob;
+            float left = i.damage.x * (1 + jag) - q.y;
+            soft = min(soft, i.damage.x - p.y);
+            return float2(min(d, left), soft);
+        }
+        #endif
+        float Cut(Varyings i)
+        {
+            #ifdef _DAMAGED
+            float2 e = HoleEdge(i);
+            clip(e.x);
+            return max(e.y, 0.02);
+            #else
+            return 100;
+            #endif
         }
 
         float Rand(uint seed, uint k) { return frac((float)((seed ^ (k * 2654435761u)) & 0xFFFFu) * 0.000157 + k * 0.371); }
@@ -115,6 +188,7 @@ Shader "Custom/Structures"
 
             half4 Frag(Varyings i) : SV_Target
             {
+                float edge = Cut(i);
                 uint mat = i.info.x, style = i.info.y, seed = i.info.z;
                 float3 n = normalize(i.normalWS);
                 float3 cam = GetCameraPositionWS();
@@ -194,7 +268,12 @@ Shader "Custom/Structures"
                 }
                 else if (mat == 2) { c = SRGB(0.58, 0.60, 0.61); metal = 0.3; }                                // steel
                 else if (mat == 3) c = SRGB(0.38, 0.29, 0.22) * (1 + 0.2 * grain);                              // wood
-                else if (mat == 4) c = SRGB(0.64, 0.63, 0.60) * (1 + 0.10 * grain);                             // concrete
+                else if (mat == 4)                                                                              // concrete
+                {
+                    c = SRGB(0.64, 0.63, 0.60) * (1 + 0.10 * grain);
+                    if (style == 8u && y > 0.5 && y < 1.9)                                                      // yellow and black band of a street pole
+                        c = lerp(SRGB(0.10, 0.10, 0.10), SRGB(0.86, 0.66, 0.08), Band(frac(y / 0.35 + atan2(i.local.z, i.local.x) * 0.32) * 0.35, 0, 0.175, px));
+                }
                 else if (mat == 5)                                                                              // bridge road
                 {
                     c = Tarmac(grain);
@@ -227,10 +306,48 @@ Shader "Custom/Structures"
                     float f = frac(i.local.z / 4), frame = 1 - Band(f * 4, 0.12, 4, px);
                     c = lerp(lerp(SRGB(0.45, 0.55, 0.52), SRGB(0.62, 0.66, 0.66), step(1.2, y)), SRGB(0.40, 0.42, 0.42), frame);
                 }
+                else if (mat == 12)                                                                             // rubble
+                {
+                    uint was = seed & 15u;
+                    c = was == 0u ? HouseWalls[(seed >> 4) % 6u] * 0.7 : was == 4u ? Metals[(seed >> 4) % 4u] * 0.7 : Blocks[(seed >> 4) % 4u] * 0.62;
+                    c = lerp(c, SRGB(0.45, 0.43, 0.40), 0.55 + 0.35 * DetailNoise(i.positionWS.xz, 2) * saturate(1 - px)) * (0.85 + 0.35 * grain);
+                }
                 else if (mat == 11) c = SRGB(0.95, 0.94, 0.88);
                 else if (mat == 6) c = SRGB(0.30, 0.22, 0.18);                                                  // insulators
                 else c = SRGB(0.50, 0.33, 0.27);                                                                // brick
 
+                #ifdef _DAMAGED
+                float inner = 0;
+                if (style <= 6u)
+                {
+                    float hurt = i.damage.y;
+                    if (mat <= 1u && dot(n, view) < 0)                                           // looking at a wall from inside
+                    {
+                        inner = 1;
+                        n = -n;
+                        glass = 0;
+                        c = SRGB(0.40, 0.37, 0.34) * (1 + 0.15 * grain);
+                    }
+                    float raw = 1 - smoothstep(0.12, 0.35, edge);                                // bare brick and concrete around a hole
+                    float brick = saturate(Band(frac(i.inside.y / 0.22) * 0.22, 0, 0.03, px) * 0.35);
+                    c = lerp(c, SRGB(0.50, 0.41, 0.35) * (1 - brick), raw);
+                    glass *= smoothstep(0.35, 0.45, edge);
+                    // Broken windows
+                    float gone = step(Rand(seed + (uint)(WindowCell.x + 500) * 7u + (uint)max(WindowCell.y + 1, 0) * 131u, 5), hurt * 1.1) * (glass > 0.01 ? 1 : 0);
+                    c = lerp(c, SRGB(0.07, 0.07, 0.07), gone * glass);
+                    glass *= 1 - gone;
+                    // Cracks
+                    float2 q = float2(onX ? i.inside.z : i.inside.x, i.inside.y);
+                    float along = q.x + 0.6 * DetailNoise(q * 1.3, 1) + 0.22 * DetailNoise(q * 5 + 7, 1) + 0.08 * DetailNoise(q * 15, 1);
+                    float crack = abs(frac(along / 5 + Rand(seed, 2)) - 0.5) * 5;
+                    float thin = 0.018 * (0.4 + 0.6 * saturate(DetailNoise(q * 0.6 + 31, 1) + 0.5));
+                    c *= 1 - 0.75 * saturate(hurt * 2 - edge * 0.12) * saturate((thin + px * 0.5 - crack) / max(px, 0.004)) * saturate(thin / px) * (mat == 0 ? 1 : 0);
+                }
+                if (style == 12u) { inner = 1; c = SRGB(0.48, 0.47, 0.45) * (1 + 0.12 * grain); }
+                if (style == 13u) c = SRGB(0.10, 0.10, 0.10);
+                else if (style == 14u || style == 15u) c *= 0.85;
+                else c *= lerp(0.22, 1, smoothstep(0, 1.9, edge + 0.6 * grain + 0.3 * DetailNoise(i.inside.xy * 3 + i.inside.z, 1)));                    // burnt
+                #endif
                 float snow = _Wetness.y * 0.85 * smoothstep(0.4, 0.8, n.y) * i.snow * (mat == 5 ? 0.35 : 1);
                 c = lerp(c, SRGB(0.70, 0.74, 0.79), snow);
                 float wet = _Wetness.x * (1 - snow);
@@ -243,6 +360,9 @@ Shader "Custom/Structures"
                 #ifdef _SCREEN_SPACE_OCCLUSION
                 AmbientOcclusionFactor ao = GetScreenSpaceAmbientOcclusion(GetNormalizedScreenSpaceUV(i.positionCS));
                 ambient *= ao.indirectAmbientOcclusion;
+                #endif
+                #ifdef _DAMAGED
+                ambient *= 1 - 0.80 * inner;
                 #endif
                 float3 sun = _SunColor.rgb * shade;
                 float3 lit = c * (sun * facing + ambient + _SunColor.rgb * _SunDirection.y * 0.05 * BOUNCE_GUESS);
@@ -272,7 +392,11 @@ Shader "Custom/Structures"
                         room = (room ^ (room >> 15)) * 2246822519u; room ^= room >> 13;
                         float on = lerp(step(0.6, (room & 1023u) / 1023.0), 0.06 + 0.30 * Rand(seed, 11), smoothstep(0.4, 1.3, px));
                         float3 tint = lerp(float3(1.0, 0.62, 0.28), float3(0.85, 0.92, 1.0), style == 2 ? 0.6 : lerp(step(0.7, (room >> 10 & 1023u) / 1023.0), 0.3, smoothstep(0.4, 1.3, px)) * 0.8);
-                        lit += tint * glass * on * _TrueSun.w * (style == 3 && y < 3.1 ? 0.9 : 0.45);
+                        lit += tint * glass * on * _TrueSun.w * (style == 3 && y < 3.1 ? 0.9 : 0.45)
+                        #ifdef _DAMAGED
+                        * (i.damage.y > 0.15 ? 0 : 1)                                           // the power is out
+                        #endif
+                        ;
                     }
                     lit += c * LampLight(i.positionWS, n);
                     if (mat == 5 && (seed & 15u) <= 3u) lit += c * float3(1.0, 0.75, 0.48) * (1.0 * LampsFar(i.positionWS));
@@ -292,12 +416,22 @@ Shader "Custom/Structures"
             #pragma vertex ShadowVert
             #pragma fragment Frag
             float3 _LightDirection;
+            #ifdef _DAMAGED
+            Varyings ShadowVert(uint id : SV_VertexID, uint instance : SV_InstanceID)
+            {
+                Varyings v = Vert(id, instance);
+                v.positionCS = ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(v.positionWS, v.normalWS, _LightDirection)));
+                return v;
+            }
+            half4 Frag(Varyings i) : SV_Target { Cut(i); return 0; }
+            #else
             float4 ShadowVert(uint id : SV_VertexID, uint instance : SV_InstanceID) : SV_POSITION
             {
                 Varyings v = Vert(id, instance);
                 return ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(v.positionWS, v.normalWS, _LightDirection)));
             }
             half4 Frag() : SV_Target { return 0; }
+            #endif
             ENDHLSL
         }
 
@@ -309,7 +443,7 @@ Shader "Custom/Structures"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            half4 Frag(Varyings i) : SV_Target { return i.positionCS.z; }
+            half4 Frag(Varyings i) : SV_Target { Cut(i); return i.positionCS.z; }
             ENDHLSL
         }
 
@@ -320,7 +454,7 @@ Shader "Custom/Structures"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            half4 Frag(Varyings i) : SV_Target { return half4(normalize(i.normalWS), 0); }
+            half4 Frag(Varyings i) : SV_Target { Cut(i); return half4(normalize(i.normalWS), 0); }
             ENDHLSL
         }
     }

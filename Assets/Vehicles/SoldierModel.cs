@@ -40,6 +40,40 @@ public class SoldierModel
         Pose(0f, 0f, false, 0f);
     }
 
+    // Models of soldiers who are gone are kept for the next ones, because building one takes a while.
+    static readonly Dictionary<Material, Stack<SoldierModel>> spare = new Dictionary<Material, Stack<SoldierModel>>();
+
+    public static SoldierModel Take(Transform parent, Material cloth, Material skin, Material gear, int weapon)
+    {
+        while (spare.TryGetValue(cloth, out var stack) && stack.Count > 0)
+        {
+            var m = stack.Pop();
+            if (!m.root) continue;                                   // lost with an old scene
+            m.root.SetParent(parent, false);
+            m.root.localPosition = Vector3.zero;
+            m.root.localRotation = Quaternion.identity;
+            m.root.gameObject.SetActive(true);
+            m.stride = m.crouch = 0f;
+            m.SetWeapon(weapon);
+            m.Show(true);
+            m.Pose(0f, 0f, false, 0f);
+            return m;
+        }
+        return new SoldierModel(parent, cloth, skin, gear, weapon);
+    }
+
+    public void GiveBack()
+    {
+        if (!root) return;
+        root.gameObject.SetActive(false);
+        root.SetParent(null, false);
+        root.gameObject.hideFlags = HideFlags.HideInHierarchy;
+        if (!spare.TryGetValue(materials[0], out var stack)) spare[materials[0]] = stack = new Stack<SoldierModel>();
+        stack.Push(this);
+    }
+
+    public static int Spare(Material cloth) => spare.TryGetValue(cloth, out var stack) ? stack.Count : 0;
+
     static Transform Node(string name, Transform parent, Vector3 p)
     {
         var t = new GameObject(name).transform;
@@ -213,7 +247,8 @@ public class SoldierModel
 
     public void Show(bool on)
     {
+        if (on == shown) return;
         shown = on;
-        foreach (var r in renderers) if (r.enabled != on) r.enabled = on;
+        foreach (var r in renderers) r.enabled = on;
     }
 }

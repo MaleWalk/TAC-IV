@@ -4,6 +4,116 @@ Shader "Custom/River"
     {
         Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Transparent" "Queue"="Transparent-9" }
 
+        HLSLINCLUDE
+        #pragma target 4.5
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+        #include "CDLODHeight.hlsl"
+        #include "Biome.hlsl"
+        #include "Atmosphere.hlsl"
+        #include "Rivers.hlsl"
+        #include "SeaFoam.hlsl"
+
+        struct Piece
+        {
+            float2 a, b, sideA, sideB;
+            float levelA, levelB, halfA, halfB, distance, fadeA, fadeB, slopeA, slopeB;
+            float4 bed;       // left and right at a, left and right at b
+        };
+        StructuredBuffer<Piece> _Pieces;
+        float4 _MapWindow;    // corner, size, texel
+
+        struct MapVaryings { float4 positionCS : SV_POSITION; float2 p : TEXCOORD0; nointerpolation uint id : TEXCOORD1; };
+
+        MapVaryings MapQuad(uint id, uint instance, float wide)
+        {
+            static const float2 corner[6] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(-1, 1), float2(1, -1), float2(1, 1) };
+            Piece s = _Pieces[instance];
+            float2 c = corner[id], v = s.b - s.a;
+            float len = max(length(v), 0.01), reach = wide + max(32, _MapWindow.w * 3);
+            float2 dir = v / len;
+            MapVaryings o;
+            o.p = (s.a + s.b) * 0.5 + dir * (c.x * (len * 0.5 + reach)) + float2(dir.y, -dir.x) * (c.y * reach);
+            o.id = instance;
+            float2 uv = (o.p - _MapWindow.xy) / _MapWindow.z;
+            #if UNITY_UV_STARTS_AT_TOP
+            uv.y = 1 - uv.y;
+            #endif
+            o.positionCS = float4(uv * 2 - 1, 0.5, 1);
+            if (max(s.halfA, s.halfB) < _MapWindow.w * 0.25) o.positionCS = float4(0, 0, -1, 1);       // too thin for this map
+            return o;
+        }
+
+        // How far this spot is from a piece: x = past the bank, y = past the bed
+        float2 MapDistance(float2 p, Piece s, out float t)
+        {
+            float2 v = s.b - s.a, o = p - s.a;
+            t = saturate(dot(o, v) / max(dot(v, v), 1e-3));
+            float2 away = o - v * t;
+            float d = length(away);
+            bool right = dot(away, float2(v.y, -v.x)) > 0;
+            return d - float2(lerp(s.halfA, s.halfB, t), right ? lerp(s.bed.y, s.bed.w, t) : lerp(s.bed.x, s.bed.z, t));
+        }
+        ENDHLSL
+
+        Pass
+        {
+            Name "Map"
+            Tags { "LightMode"="RiverMap" }        // only RiverRenderer draws this
+            ColorMask RGA
+            ZWrite On
+            ZTest LEqual
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma vertex MapVert
+            #pragma fragment Frag
+            MapVaryings MapVert(uint id : SV_VertexID, uint instance : SV_InstanceID)
+            {
+                return MapQuad(id, instance, max(_Pieces[instance].halfA, _Pieces[instance].halfB) + 24);
+            }
+            float4 Frag(MapVaryings i, out float depth : SV_Depth) : SV_Target
+            {
+                Piece s = _Pieces[i.id];
+                float t;
+                float e = MapDistance(i.p, s, t).x, halfWidth = lerp(s.halfA, s.halfB, t), level = lerp(s.levelA, s.levelB, t);
+                e += RiverUneven(i.p, halfWidth, level, _MapWindow.w);
+                depth = saturate((e + 600) / 2400);       // the nearest piece wins
+                #if UNITY_REVERSED_Z
+                depth = 1 - depth;
+                #endif
+                return float4(e, level - RiverLow(halfWidth, level), 0, halfWidth);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "MapBed"
+            Tags { "LightMode"="RiverMap" }        // only RiverRenderer draws this
+            ColorMask B
+            BlendOp Min
+            Blend One One
+            ZWrite Off
+            ZTest Always
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma vertex MapVert
+            #pragma fragment Frag
+            MapVaryings MapVert(uint id : SV_VertexID, uint instance : SV_InstanceID)
+            {
+                float4 b = _Pieces[instance].bed;
+                return MapQuad(id, instance, max(max(b.x, b.y), max(b.z, b.w)));
+            }
+            float4 Frag(MapVaryings i) : SV_Target
+            {
+                float t;
+                return MapDistance(i.p, _Pieces[i.id], t).y;
+            }
+            ENDHLSL
+        }
+
         Pass
         {
             Name "ForwardLit"
@@ -13,48 +123,37 @@ Shader "Custom/River"
             Cull Off
 
             HLSLPROGRAM
-            #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
-            #include "CDLODHeight.hlsl"
-            #include "Biome.hlsl"
-            #include "Atmosphere.hlsl"
-
-            struct Piece
-            {
-                float2 a, b, sideA, sideB;
-                float levelA, levelB, halfA, halfB, distance, fadeA, fadeB, slopeA, slopeB;
-            };
-            StructuredBuffer<Piece> _Pieces;
-            float _WaveTime;
 
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
                 float4 flow : TEXCOORD1;       // across, along (metres), slope, fade
+                float3 more : TEXCOORD2;       // half width, side direction
             };
 
             Varyings Vert(uint id : SV_VertexID, uint instance : SV_InstanceID)
             {
                 static const float2 corner[6] = { float2(0, -1), float2(1, -1), float2(0, 1), float2(0, 1), float2(1, -1), float2(1, 1) };
-                Piece p = _Pieces[instance];
+                Piece s = _Pieces[instance];
                 float2 c = corner[id];
-                float wide = lerp(p.halfA, p.halfB, c.x) + 4.0;             // the edges hide under the banks
-                float2 xz = lerp(p.a, p.b, c.x) + lerp(p.sideA, p.sideB, c.x) * (wide * c.y);
-                float len = length(p.b - p.a);
+                float halfWidth = lerp(s.halfA, s.halfB, c.x), wide = halfWidth + 4.0;             // the edges hide under the banks
+                float2 side = lerp(s.sideA, s.sideB, c.x);
+                float2 xz = lerp(s.a, s.b, c.x) + side * (wide * c.y) + _RiverShift.xz;
+                float level = lerp(s.levelA, s.levelB, c.x);
 
                 Varyings o;
-                o.positionWS = float3(xz.x, lerp(p.levelA, p.levelB, c.x), xz.y);
-                o.flow = float4(wide * c.y, p.distance + len * c.x, lerp(p.slopeA, p.slopeB, c.x), lerp(p.fadeA, p.fadeB, c.x));
-                // Far ground is simplified, so lift far water a little to keep it in sight
-                float away = length(xz - _TerrainCam.xz);
-                float3 drawn = o.positionWS + float3(0, max(0, away - 300) * 0.0010 - EarthDrop(xz, _TerrainCam.xz), 0);
-                o.positionCS = TransformWorldToHClip(drawn);
+                o.positionWS = float3(xz.x, level - RiverLow(halfWidth, level), xz.y);
+                o.flow = float4(wide * c.y, s.distance + length(s.b - s.a) * c.x, lerp(s.slopeA, s.slopeB, c.x), lerp(s.fadeA, s.fadeB, c.x));
+                o.more = float3(halfWidth, side);
+                o.positionCS = TransformWorldToHClip(o.positionWS - float3(0, EarthDrop(xz, _TerrainCam.xz), 0));
+                float most = max(s.halfA, s.halfB) + 4.0;           // the same for all corners, or a piece would be torn
+                float2 near = clamp(_TerrainCam.xz, min(s.a, s.b) + _RiverShift.xz - most, max(s.a, s.b) + _RiverShift.xz + most);
+                if (length(float3(near.x - _TerrainCam.x, _TerrainCam.y, near.y - _TerrainCam.z)) > WATER_FADE_TO + 50) o.positionCS = float4(0, 0, -1, 1);
                 return o;
             }
 
@@ -62,39 +161,33 @@ Shader "Custom/River"
             {
                 float3 cam = GetCameraPositionWS();
                 float dist = length(i.positionWS - cam);
+                float2 q = i.flow.xy, dx = ddx(q), dy = ddy(q);
+                float away = length(float3(i.positionWS.x - _TerrainCam.x, _TerrainCam.y, i.positionWS.z - _TerrainCam.z));
+                float show = i.flow.w * saturate((WATER_FADE_TO - away) / (WATER_FADE_TO - WATER_FADE_FROM));
+                if (show <= 0) discard;
                 float bottom = SampleHeight(i.positionWS.xz + _TerrainOrigin.xy, log2(max(dist, 400) / 400));
                 float depth = i.positionWS.y - bottom;
-                depth = max(depth, saturate((dist - 800) / 1500) * 1.5);       // far ground is too simple to show the bed
 
-                // Ripples carried downstream. Two layers take turns so they never stretch.
-                float slope = saturate(i.flow.z * 12), speed = 2.0;      // one speed, or the pattern would tear
-                float2 q = float2(i.flow.x, i.flow.y - _WaveTime * speed);
-                float e = 0.4;
-                float fine = saturate(1 - dist / 400);
-                #define RIP(v) (DetailNoise(v, 4) * 0.6 + DetailNoise((v) * float2(1, 1) + _WaveTime * 0.3, 2) * 0.3 * fine + DetailNoise(v, 1) * 0.15 * fine)
-                float r0 = RIP(q);
-                float2 grad = float2(RIP(q + float2(e, 0)) - r0, RIP(q + float2(0, e)) - r0) / e;
-                grad *= (0.10 + 0.25 * slope) * saturate(1.2 - dist / 2500);
-                float3 n = normalize(float3(-grad.x, 1, -grad.y));
-                float3 view = normalize(cam - i.positionWS);
+                float3 w = RiverWaves(q, i.flow.z, dist, dx, dy);
+                float shallow = 1 - smoothstep(0.1, 0.5, depth), steep = saturate(i.flow.z * 14 - 0.12);
+                float2 side = i.more.yz / max(length(i.more.yz), 1e-3);
+                float2 g = w.x * side + w.y * float2(-side.y, side.x);
+                float3 n = normalize(float3(-g.x, 2.2, -g.y));
 
-                float3 sun = _SunColor.rgb * CloudShadow(i.positionWS) * NearShadow(i.positionWS) * HillShadow(i.positionWS, 1);
-                float3 light = sun * saturate(_SunDirection.y) * 0.45 + _AmbientTop.rgb;
-                float3 water = lerp(SRGB(0.40, 0.47, 0.40), SRGB(0.11, 0.24, 0.25), 1 - exp(-max(depth, 0) * 0.6)) * light * 0.8;
-
-                float fresnel = 0.02 + 0.98 * pow(1 - saturate(dot(n, view)), 5) * 0.8;
-                float3 r = reflect(-view, n);
-                r.y = abs(r.y);
-                float3 color = lerp(water, SkyColor(r), saturate(fresnel));
-                float nh = saturate(dot(n, normalize(view + _SunDirection.xyz)));
-                color += sun * pow(nh, 400) * 2 * (0.1 + fresnel);
-
-                float foam = smoothstep(0.5, 1.1, r0 * 0.5 + saturate(i.flow.z * 3.5)) * 0.7;                     // rapids
-                foam = max(foam, (1 - smoothstep(0.05, 0.35, depth)) * 0.25);
-                color = lerp(color, SRGB(0.9, 0.94, 0.95) * light, foam);
-
-                float alpha = saturate(max(max(1 - exp(-max(depth, 0) * 1.6), fresnel), foam)) * smoothstep(0.0, 0.15, depth) * i.flow.w;
-                return half4(ApplyFog(color, i.positionWS, cam), alpha);
+                // Foam covers a share of the water that grows with speed. w.z is noise around 0.768; dividing by how much it
+                // varies at this distance (far away the texture is blurred) keeps that share the same near and far.
+                float falls = saturate(i.flow.z * 3 - 0.4);
+                float texels = max(length(dx), length(dy)) * (512.0 / 7.0);
+                float spread = 0.094 * exp2(-0.25 * max(log2(max(texels, 1e-4)), 0));
+                float share = min(0.012 + steep * steep * 0.24 + falls * 0.22 + shallow * (0.03 + 0.18 * steep), 0.6);
+                float foam = saturate(0.5 + ((w.z - 0.768) / spread - log((1 - share) / share) / 1.7) * 0.9) * 0.9;
+                float2 marks = FoamMarks(i.positionWS.xz);                 // wakes of ships and splashes
+                foam = max(foam, FoamLace(i.positionWS.xz, marks.r, max(length(dx), length(dy))) * 0.9);
+                float shade = CloudShadow(i.positionWS) * NearShadow(i.positionWS) * HillShadow(i.positionWS, 1);
+                float past = abs(i.flow.x) - i.more.x;               // never over dry land
+                show *= saturate(1.4 - past);
+                half4 c = RiverSurface(i.positionWS, n, depth, i.positionWS.y, foam, dist, cam, shade, saturate(dist / 900) * 0.01);
+                return half4(min(max(ApplyFog(c.rgb, i.positionWS, cam), 0), 60), saturate(c.a) * smoothstep(0.0, 0.10, depth) * show);
             }
             ENDHLSL
         }

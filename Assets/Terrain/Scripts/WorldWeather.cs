@@ -256,7 +256,7 @@ public class WorldWeather : MonoBehaviour
         for (int i = jumped ? around.Length : 2; i > 0; i--)
         {
             float a = aroundNext * Mathf.PI * 0.25f, r = aroundNext < 8 ? 2500f : 6000f;
-            around[aroundNext] = Mathf.Max(terrain.settings.seaLevel, TerrainGen.Height(map.x + Mathf.Sin(a) * r, map.z + Mathf.Cos(a) * r, terrain.settings, 64f));
+            around[aroundNext] = Mathf.Max(terrain.settings.seaLevel, Ground.Land(map.x + Mathf.Sin(a) * r, map.z + Mathf.Cos(a) * r, terrain.settings, 64f));
             aroundNext = (aroundNext + 1) % around.Length;
         }
         aroundFrom = map;
@@ -278,17 +278,7 @@ public class WorldWeather : MonoBehaviour
         return Mathf.SmoothStep(0, 1, (v - (edge - 0.06f)) / 0.28f);
     }
 
-    static bool HillHides(Vector3 p, Vector3 s, CDLODTerrain terrain)
-    {
-        float t = 60f;
-        for (int i = 0; i < 9; i++, t *= 1.75f)
-        {
-            Vector3 q = p + s * t;
-            double3 m = FloatingOrigin.Instance.ToMap(q);
-            if (TerrainGen.Height(m.x, m.z, terrain.settings, 64f) > q.y) return true;
-        }
-        return false;
-    }
+    static bool HillHides(Vector3 p, Vector3 s, CDLODTerrain terrain) => Ground.Hides(FloatingOrigin.Instance.ToMap(p), (float3)s, terrain.settings, 60f, 1.75f, 9, 0f) != 0;
 
     void Rain(float dt, Vector3 c, float sea)
     {

@@ -105,10 +105,15 @@ public class AircraftModel : MonoBehaviour
             m.Box(0, new Vector3(5.16f, 0.0f, -2.6f), new Vector3(0.10f, 0.06f, 1.7f), 0.02f);
             m.Side(0, 3.36f, 3.46f, 0.1f, -0.02f, -0.2f, -0.36f, -1.6f, -0.36f, -2.1f, -0.02f);
             Missile(m, new Vector3(3.41f, -0.45f, -0.7f), 3.5f, 0.09f);
-            // Fuel tank
+            // Rack for three bombs (the bombs are in Bomb.cs)
             m.Side(0, 2.14f, 2.26f, 0.8f, 0f, 0.5f, -0.45f, -1.9f, -0.45f, -2.4f, 0f);
-            m.Lathe(0, new Vector3(2.2f, -0.74f, 2.2f), Vector3.back, 20, 0f, 0f, 0.15f, 0.07f, 0.6f, 0.20f, 1.2f, 0.28f, 2f, 0.31f, 3.4f, 0.31f, 4.2f, 0.24f, 4.8f, 0.12f, 5.1f, 0f);
-            m.Box(0, new Vector3(2.2f, -0.74f, -2.45f), new Vector3(0.9f, 0.03f, 0.5f), 0.01f);
+            m.Lathe(0, new Vector3(2.2f, -0.52f, 0.65f), Vector3.back, 16, 0f, 0f, 0.06f, 0.05f, 0.22f, 0.085f, 2.1f, 0.085f, 2.35f, 0.05f, 2.4f, 0f);
+            foreach (float z in new[] { -0.22f, -0.58f })
+            {
+                m.Box(2, new Vector3(2.2f, -0.60f, z), new Vector3(0.10f, 0.06f, 0.06f), 0.01f);
+                m.Box(2, new Vector3(2.30f, -0.54f, z), new Vector3(0.06f, 0.08f, 0.06f), 0.01f);
+                m.Box(2, new Vector3(2.10f, -0.54f, z), new Vector3(0.06f, 0.08f, 0.06f), 0.01f);
+            }
 
             // Cannon opening, wheel doors, panel lines, vents
             m.Rod(2, new Vector3(0.40f, 0.16f, 5.55f), new Vector3(0.355f, 0.15f, 6.15f), 0.055f, 0.04f, 10);

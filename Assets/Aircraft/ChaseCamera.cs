@@ -23,7 +23,7 @@ public class ChaseCamera : MonoBehaviour
         lookYaw = lookPitch = 0f;
         zoom = 1f;
         driverView = false;
-        var gun = v.GetComponent<VehicleGun>();
+        v.TryGetComponent(out VehicleGun gun);
         mouseAim = gun && gun.turret;
         aimYaw = v.transform.eulerAngles.y;
         aimPitch = 5f;

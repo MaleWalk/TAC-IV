@@ -3,6 +3,7 @@ using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
+using UnityEngine;
 
 // The shape of the world. Depends only on (x, z), so any tile can be made at any time, in any order.
 [Serializable]
@@ -172,9 +173,20 @@ public struct TileJob : IJob
     public double originX, originZ, spacing;
     public int samples;
     [WriteOnly] public NativeArray<float> output;
+    [WriteOnly] public NativeArray<Color32> cover;       // what covers the land (real map only): trees, fields, built-up, bare or water
+    public const int CoverSamples = 65;
 
     public void Execute()
     {
+        double wide = (samples - 1) * spacing / (CoverSamples - 1);
+        for (int i = 0; i < cover.Length; i++)
+        {
+            if (settings.map != 1) { cover[i] = default; continue; }
+            float4 c = TaiwanMap.Cover(originX + i % CoverSamples * wide, originZ + i / CoverSamples * wide, (float)wide);
+            c.w = c.w * 0.5f + 0.5f;
+            c = math.saturate(c) * 255f + 0.5f;
+            cover[i] = new Color32((byte)c.x, (byte)c.y, (byte)c.z, (byte)c.w);
+        }
         for (int z = 0; z < samples; z++)
             for (int x = 0; x < samples; x++)
                 output[z * samples + x] = TerrainGen.Height(originX + x * spacing, originZ + z * spacing, settings, (float)spacing) / settings.heightScale;
@@ -204,7 +216,7 @@ public struct MinMaxJob : IJobParallelFor
     }
 }
 
-// Temperature, wetness and forest patches for the whole map, 256 m per pixel.
+// Temperature, wetness and forest patches for the whole map.
 [BurstCompile(CompileSynchronously = true)]
 public struct ClimateJob : IJobParallelFor
 {
@@ -216,6 +228,6 @@ public struct ClimateJob : IJobParallelFor
     {
         double cell = TerrainGen.MapSize / dim;
         float3 c = TerrainGen.Climate((i % dim + 0.5) * cell, (i / dim + 0.5) * cell, settings);
-        output[i] = new half4(new float4(c, settings.map == 1 ? 1f - TaiwanMap.Urban((i % dim + 0.5) * cell, (i / dim + 0.5) * cell) : 1f));      // w = not built up
+        output[i] = new half4(new float4(c, 1f));
     }
 }

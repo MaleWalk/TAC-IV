@@ -6,7 +6,12 @@ using UnityEngine;
 public class StructureMeshes
 {
     public struct Part { public Vector4 unit, offset, normal; }       // unit.w = material, offset.w = share of the roof height
-    public enum Shape { Gable, Flat, Spire, Pylon, Pole, Bridge, Box, BoxShade, Deck, Pillar, Wall, Rail, Lamp, Gantry, Tunnel, NoiseWall, Count }
+    // The Rods and Far shapes are thin strips for far away (see Wires.shader): two corners for every rod.
+    public enum Shape
+    {
+        Gable, Flat, Spire, Pylon, Pole, Bridge, Box, BoxShade, Deck, Pillar, Wall, Rail, Lamp, Gantry, Tunnel, NoiseWall, Pylon2, Tube, StreetPole, Transformer, Frame,
+        PylonRods, Pylon2Rods, PylonFar, Pylon2Far, TubeRods, PoleRods, LampRods, FrameRods, Count, Rubble, Block
+    }
 
     const int Wall = 0, Roof = 1, Steel = 2, Wood = 3, Concrete = 4, Tarmac = 5, Insulator = 6, Brick = 7, SignFace = 8, Lining = 9, Panel = 10, Light = 11;
 
@@ -20,7 +25,20 @@ public class StructureMeshes
             case Shape.Gable: m.Walls(); m.GableRoof(); break;
             case Shape.Flat: m.Walls(); m.FlatRoof(); break;
             case Shape.Spire: m.Walls(); m.SpireRoof(); break;
-            case Shape.Pylon: m.Pylon(); break;
+            case Shape.Pylon: m.Lattice(Pylons.Big); m.Angles(); break;
+            case Shape.Pylon2: m.Lattice(Pylons.Middle); m.Angles(); break;
+            case Shape.PylonRods: m.Lattice(Pylons.Big); m.Strips(false); break;
+            case Shape.Pylon2Rods: m.Lattice(Pylons.Middle); m.Strips(false); break;
+            case Shape.PylonFar: m.Lattice(Pylons.Big); m.Strips(true); break;
+            case Shape.Pylon2Far: m.Lattice(Pylons.Middle); m.Strips(true); break;
+            case Shape.Tube: m.Tube(); break;
+            case Shape.TubeRods: m.TubeRods(); m.Strips(false); break;
+            case Shape.StreetPole: m.StreetPole(); break;
+            case Shape.Transformer: m.Transformer(); break;
+            case Shape.Frame: m.FrameRods(); m.Angles(); break;
+            case Shape.FrameRods: m.FrameRods(); m.Strips(false); break;
+            case Shape.PoleRods: m.PoleRods(); m.Strips(false); break;
+            case Shape.LampRods: m.LampRods(); m.Strips(false); break;
             case Shape.Pole: m.Pole(); break;
             case Shape.Bridge: m.Bridge(); break;
             case Shape.Box: case Shape.BoxShade: m.Walls(); m.PlainRoof(); break;
@@ -32,6 +50,8 @@ public class StructureMeshes
             case Shape.Gantry: m.Gantry(); break;
             case Shape.Tunnel: m.Tunnel(); break;
             case Shape.NoiseWall: m.NoiseWall(); break;
+            case Shape.Rubble: m.Rubble(); break;
+            case Shape.Block: m.Block(); break;
         }
         return m.parts.ToArray();
     }
@@ -50,6 +70,71 @@ public class StructureMeshes
 
     static Vector4 U(float x, float y, float z) => new Vector4(x, y, z, 0);
     static Vector4 O(float x, float y, float z, float roof = 0) => new Vector4(x, y, z, roof);
+
+    // A box that stands on the ground.
+    void Block()
+    {
+        for (int s = -1; s <= 1; s += 2)
+        {
+            Vector4 o = O(0, 0, 0);
+            float y = s < 0 ? 0 : 1;
+            Quad(Concrete, new Vector3(s, 0, 0), U(s, 0, -1), o, U(s, 1, -1), o, U(s, 1, 1), o, U(s, 0, 1), o);
+            Quad(Concrete, new Vector3(0, 0, s), U(-1, 0, s), o, U(-1, 1, s), o, U(1, 1, s), o, U(1, 0, s), o);
+            Quad(Concrete, new Vector3(0, s, 0), U(-1, y, -1), o, U(-1, y, 1), o, U(1, y, 1), o, U(1, y, -1), o);
+        }
+    }
+
+    const int Heaped = 12;
+
+    // A fallen building: an uneven heap with slabs and beams sticking out.
+    void Rubble()
+    {
+        const int n = 14;
+        var r = new System.Random(11);
+        float R() => (float)r.NextDouble();
+        var h = new Vector3[n + 1, n + 1];
+        for (int z = 0; z <= n; z++)
+            for (int x = 0; x <= n; x++)
+            {
+                float u = x * 2f / n - 1f, v = z * 2f / n - 1f, edge = Mathf.Max(Mathf.Abs(u), Mathf.Abs(v));
+                bool rim = x == 0 || z == 0 || x == n || z == n;
+                h[x, z] = rim ? new Vector3(u, -0.4f, v) : new Vector3(u + (R() - 0.5f) * 0.9f / n, Mathf.Pow(1f - edge, 0.45f) * (0.45f + 0.55f * R()), v + (R() - 0.5f) * 0.9f / n);
+            }
+        void Tri(Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 N = Vector3.Cross(b - a, c - a).normalized;
+            if (N.y < 0) N = -N;
+            N = new Vector3(N.x, N.y * 1.6f, N.z).normalized;
+            foreach (var p in new[] { a, b, c }) V(Heaped, N, U(p.x, p.y, p.z), O(0, 0, 0));
+        }
+        for (int z = 0; z < n; z++)
+            for (int x = 0; x < n; x++)
+            {
+                Tri(h[x, z], h[x, z + 1], h[x + 1, z + 1]);
+                Tri(h[x, z], h[x + 1, z + 1], h[x + 1, z]);
+            }
+        for (int i = 0; i < 70; i++)
+        {
+            float u = R() * 1.9f - 0.95f, v = R() * 1.9f - 0.95f, edge = Mathf.Max(Mathf.Abs(u), Mathf.Abs(v));
+            float y = Mathf.Pow(Mathf.Max(1f - edge, 0f), 0.45f) * 0.6f;
+            bool beam = i % 5 == 0;
+            Vector3 half = beam ? new Vector3(0.10f, 0.10f, 0.9f + R() * 1.2f) : new Vector3(0.25f + R() * 0.8f, 0.10f + R() * 0.15f, 0.25f + R() * 0.8f);
+            Quaternion q = Quaternion.Euler((R() - 0.5f) * 90f, R() * 360f, (R() - 0.5f) * 80f);
+            Slab(beam ? Steel : i % 3 == 0 ? Heaped : Concrete, U(u, y, v), q, half);
+        }
+    }
+
+    // A turned box, in metres, around an anchor point.
+    void Slab(int mat, Vector4 u, Quaternion q, Vector3 half)
+    {
+        for (int f = 0; f < 6; f++)
+        {
+            int axis = f / 2, p = (axis + 1) % 3, k = (axis + 2) % 3;
+            Vector3 n = Vector3.zero; n[axis] = f % 2 == 0 ? -1 : 1;
+            Vector4 C(int a, int b) { Vector3 v = Vector3.zero; v[axis] = n[axis] * half[axis]; v[p] = a * half[p]; v[k] = b * half[k]; v = q * v; return O(v.x, v.y, v.z); }
+            Quad(mat, q * n, u, C(-1, -1), u, C(1, -1), u, C(1, 1), u, C(-1, 1));
+        }
+    }
 
     // Walls reach 6 m into the ground so nothing floats on a slope.
     void Walls()
@@ -132,61 +217,287 @@ public class StructureMeshes
     }
 
     // Straight beam: two crossed strips.
-    void Beam(int mat, Vector3 a, Vector3 b, float width)
+    // --- Thin things: solid angle iron close by, soft strips that never flicker further away ---
+
+    // From u*size+o to u*size+o. far = also drawn from far away, and then this wide.
+    struct Rod { public int mat; public Vector3 ua, oa, ub, ob, outward; public float wide, far; }
+    readonly List<Rod> rods = new List<Rod>();
+
+    void Add(int mat, Vector3 a, Vector3 b, float wide, float far = 0f, Vector3 outward = default) => rods.Add(new Rod { mat = mat, ua = a, ub = b, wide = wide, far = far, outward = outward });
+    void AddMetres(int mat, Vector3 ua, Vector3 oa, Vector3 ub, Vector3 ob, float wide, float far = 0f) => rods.Add(new Rod { mat = mat, ua = ua, oa = oa, ub = ub, ob = ob, wide = wide, far = far });
+
+    // Every rod as an L of two plates.
+    void Angles()
     {
-        Vector3 d = (b - a).normalized;
-        Vector3 x = Vector3.Cross(d, Mathf.Abs(d.y) > 0.9f ? Vector3.right : Vector3.up).normalized, y = Vector3.Cross(d, x);
-        for (int k = 0; k < 2; k++)
+        foreach (var r in rods)
         {
-            Vector3 w = (k == 0 ? x : y) * width * 0.5f, n = k == 0 ? y : x;
-            Vector4 z = U(0, 0, 0);
-            Quad(mat, n, z, a - w, z, a + w, z, b + w, z, b - w);
+            if (r.mat == Insulator) { Discs(r); continue; }
+            Vector3 d = (r.ub * 40f + r.ob - r.ua * 40f - r.oa).normalized;
+            Vector3 x = Vector3.Cross(d, Mathf.Abs(d.y) > 0.9f ? Vector3.right : Vector3.up).normalized, y = Vector3.Cross(d, x);
+            if (r.outward != Vector3.zero)                          // the corner of a leg points away from the tower
+            {
+                x = Vector3.Cross(d, new Vector3(r.outward.x, 0, 0)).normalized; y = Vector3.Cross(d, new Vector3(0, 0, r.outward.z)).normalized;
+                if (Vector3.Dot(x, r.outward) > 0f) x = -x;
+                if (Vector3.Dot(y, r.outward) > 0f) y = -y;
+            }
+            for (int k = 0; k < 2; k++)
+            {
+                Vector3 w = (k == 0 ? x : y) * r.wide, n = k == 0 ? y : x;
+                Quad(r.mat, n, r.ua, r.oa, r.ua, r.oa + w, r.ub, r.ob + w, r.ub, r.ob);
+            }
         }
     }
 
-    public const float PylonTop = 40f;
-    public static readonly float[] ArmHeight = { 25.6f, 31f, 36.4f };
-    public static readonly float[] ArmLength = { 7.5f, 6f, 4.5f };
-    public const float InsulatorLength = 1.6f;
-
-    void Pylon()
+    // A string of porcelain discs.
+    void Discs(Rod r)
     {
-        float Half(float y) => y < 24f ? Mathf.Lerp(3.4f, 1.1f, y / 24f) : Mathf.Lerp(1.1f, 0.35f, (y - 24f) / 16f);
+        Vector3 a = r.oa, b = r.ob;
+        int n = Mathf.Max(3, Mathf.RoundToInt((b - a).magnitude / 0.22f));
+        Vector3 d = (b - a) / n, x = Vector3.Cross(d, Mathf.Abs(d.normalized.y) > 0.9f ? Vector3.right : Vector3.up).normalized, y = Vector3.Cross(d, x).normalized;
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 top = a + d * i, low = a + d * (i + 0.62f);
+            for (int k = 0; k < 6; k++)
+            {
+                float p = k * Mathf.PI / 3f, q = p + Mathf.PI / 3f;
+                Vector3 u = x * Mathf.Cos(p) + y * Mathf.Sin(p), v = x * Mathf.Cos(q) + y * Mathf.Sin(q), side = (u + v).normalized;
+                Quad(Insulator, side, r.ua, top + u * 0.03f, r.ua, top + v * 0.03f, r.ua, low + v * r.wide * 0.5f, r.ua, low + u * r.wide * 0.5f);
+                Quad(Insulator, d.normalized, r.ua, low + u * r.wide * 0.5f, r.ua, low + v * r.wide * 0.5f, r.ua, top + d + v * 0.03f, r.ua, top + d + u * 0.03f);
+            }
+        }
+    }
+
+    // For the strips: two corners per rod. normal.x = half the width.
+    void Strips(bool far)
+    {
+        foreach (var r in rods)
+        {
+            if (far && r.far <= 0f) continue;
+            float wide = (far ? r.far : r.wide) * 0.5f;
+            V(r.mat, new Vector3(wide, 0, 0), r.ua, r.oa);
+            V(r.mat, new Vector3(wide, 0, 0), r.ub, r.ob);
+        }
+    }
+
+    // A steel tower. Everything in shares of its height.
+    void Lattice(int kind)
+    {
+        bool big = kind == Pylons.Big;
+        float foot = big ? 0.078f : 0.074f, waist = big ? 0.020f : 0.021f, at = Pylons.ArmY(kind, 0) - 0.05f, top = big ? 0.945f : 0.90f;
+        float Half(float y) => y < at ? Mathf.Lerp(foot, waist, y / at) : Mathf.Lerp(waist, waist * 0.62f, (y - at) / (1f - at));
         Vector3 Leg(int k, float y) => new Vector3((k == 0 || k == 3 ? -1 : 1) * Half(y), y, (k < 2 ? -1 : 1) * Half(y));
-        float[] levels = { -3f, 0f, 6.5f, 12f, 16.5f, 20.5f, 24f, 27f, 31f, 35f, 38f, PylonTop };
-        for (int i = 1; i < levels.Length; i++)
+        var levels = new List<float> { 0f };
+        while (levels[levels.Count - 1] < at - 0.03f) levels.Add(Mathf.Min(levels[levels.Count - 1] + Mathf.Max(Half(levels[levels.Count - 1]) * 1.75f, 0.048f), at));
+        levels[levels.Count - 1] = at;
+        for (int k = 0; k < 3; k++)
+        {
+            levels.Add(Pylons.ArmY(kind, k));
+            levels.Add(Pylons.ArmY(kind, k) + 0.045f);
+            if (k < 2) levels.Add((Pylons.ArmY(kind, k) + 0.045f + Pylons.ArmY(kind, k + 1)) * 0.5f);
+        }
+        levels.RemoveAll(y => y > top - 0.005f);
+        levels.Add(top);
+        for (int k = 0; k < 4; k++)
+        {
+            Vector3 f = Leg(k, 0f), o = new Vector3(Mathf.Sign(f.x), 0, Mathf.Sign(f.z));
+            AddMetres(Concrete, f, new Vector3(0, -2.5f, 0), f, new Vector3(0, 0.45f, 0), 0.9f);                 // footing
+            Add(Steel, f, Leg(k, at), 0.26f, 0.42f, o);
+            Add(Steel, Leg(k, at), Leg(k, top), 0.20f, 0.34f, o);
+        }
+        for (int i = 1; i < levels.Count; i++)
+        {
+            float y0 = levels[i - 1], y1 = levels[i];
+            bool low = y0 < at - 0.001f;
             for (int k = 0; k < 4; k++)
             {
-                float y0 = levels[i - 1], y1 = levels[i];
-                Beam(Steel, Leg(k, y0), Leg(k, y1), 0.22f);
-                if (i < 2) continue;
-                Beam(Steel, Leg(k, y0), Leg((k + 1) % 4, y1), 0.12f);
-                Beam(Steel, Leg((k + 1) % 4, y0), Leg(k, y1), 0.12f);
-                if (i % 2 == 0) Beam(Steel, Leg(k, y1), Leg((k + 1) % 4, y1), 0.12f);
+                int n = (k + 1) % 4;
+                if (low)
+                {
+                    // K shapes, with smaller pieces inside the big ones
+                    Vector3 mid = (Leg(k, y1) + Leg(n, y1)) * 0.5f, a = (Leg(k, y0) + mid) * 0.5f, b = (Leg(n, y0) + mid) * 0.5f;
+                    Add(Steel, Leg(k, y0), mid, 0.13f, 0.16f);
+                    Add(Steel, Leg(n, y0), mid, 0.13f, 0.16f);
+                    Add(Steel, Leg(k, y1), Leg(n, y1), 0.12f, i % 2 == 0 ? 0.14f : 0f);
+                    if (y1 - y0 > 0.07f)
+                    {
+                        Add(Steel, a, (Leg(k, y0) + Leg(k, y1)) * 0.5f, 0.07f);
+                        Add(Steel, b, (Leg(n, y0) + Leg(n, y1)) * 0.5f, 0.07f);
+                        Add(Steel, a, Leg(k, y1), 0.07f);
+                        Add(Steel, b, Leg(n, y1), 0.07f);
+                    }
+                }
+                else
+                {
+                    Add(Steel, Leg(k, y0), Leg(n, y1), 0.10f, 0.13f);
+                    Add(Steel, Leg(n, y0), Leg(k, y1), 0.10f, 0.13f);
+                    Add(Steel, Leg(k, y1), Leg(n, y1), 0.09f);
+                }
             }
+        }
         for (int a = 0; a < 3; a++)
             for (int s = -1; s <= 1; s += 2)
             {
-                float y = ArmHeight[a], h = Half(y);
-                var tip = new Vector3(s * ArmLength[a], y, 0);
+                float y = Pylons.ArmY(kind, a), h = Half(y), up = Half(y + 0.045f), len = Pylons.ArmX(kind, a);
+                var tip = new Vector3(s * len, y, 0);
+                Add(Steel, new Vector3(s * h, y, 0), tip, 0.10f, 0.30f);
                 for (int z = -1; z <= 1; z += 2)
                 {
-                    Beam(Steel, new Vector3(s * h, y, z * h), tip, 0.16f);
-                    Beam(Steel, new Vector3(s * h, y + 1.8f, z * h), tip, 0.13f);
-                    Beam(Steel, new Vector3(s * h, y, z * h), Vector3.Lerp(new Vector3(s * h, y + 1.8f, z * h), tip, 0.4f), 0.09f);
+                    Vector3 lo = new Vector3(s * h, y, z * h), hi = new Vector3(s * up, y + 0.045f, z * up);
+                    Add(Steel, lo, tip, 0.15f);
+                    Add(Steel, hi, tip, 0.13f, z < 0 ? 0.20f : 0f);
+                    for (int j = 1; j < 4; j++)
+                    {
+                        float t = j / 4f, u = (j - 1) / 4f;
+                        Add(Steel, Vector3.Lerp(lo, tip, t), Vector3.Lerp(hi, tip, t), 0.07f);
+                        Add(Steel, Vector3.Lerp(hi, tip, u), Vector3.Lerp(lo, tip, t), 0.07f);
+                    }
                 }
-                Beam(Insulator, tip, tip + Vector3.down * InsulatorLength, 0.2f);
+                for (int j = 0; j < 4; j++)
+                {
+                    float t = j / 4f, u = (j + 1) / 4f;
+                    Add(Steel, Vector3.Lerp(new Vector3(s * h, y, h), tip, t), Vector3.Lerp(new Vector3(s * h, y, -h), tip, u), 0.06f);
+                }
+                AddMetres(Insulator, tip, Vector3.zero, tip, Vector3.down * Pylons.Insulator(kind), big ? 0.34f : 0.28f, 0.2f);
+            }
+        // The top: a point, or a bar for two earth wires
+        for (int k = 0; k < 4; k++) Add(Steel, Leg(k, top), new Vector3(0, 1f, 0), 0.12f, k == 0 ? 0.25f : 0f);
+        if (!big) return;
+        for (int s = -1; s <= 1; s += 2)
+            for (int z = -1; z <= 1; z += 2)
+            {
+                var tip = new Vector3(s * 0.085f, 0.985f, 0);
+                Add(Steel, new Vector3(s * Half(top), top, z * Half(top)), tip, 0.11f, z < 0 ? 0.2f : 0f);
+                Add(Steel, new Vector3(0, 0.99f, 0), tip, 0.09f, z < 0 ? 0.16f : 0f);
             }
     }
 
-    public const float PoleTop = 8.7f, PoleArm = 0.95f;
+    // A round or tapered post: rings of (share of the height, metres up, radius).
+    void Post(int mat, int sides, params float[] rings)
+    {
+        for (int i = 3; i < rings.Length; i += 3)
+            for (int k = 0; k < sides; k++)
+            {
+                float p = k * 2f * Mathf.PI / sides, q = (k + 1) * 2f * Mathf.PI / sides, r0 = rings[i - 1], r1 = rings[i + 2];
+                Vector3 u = new Vector3(Mathf.Cos(p), 0, Mathf.Sin(p)), v = new Vector3(Mathf.Cos(q), 0, Mathf.Sin(q));
+                Vector3 lo = Vector3.up * rings[i - 2], hi = Vector3.up * rings[i + 1];
+                Vector4 a = U(0, rings[i - 3], 0), b = U(0, rings[i], 0);
+                if (r0 < 1e-3f) { V(mat, Vector3.down, a, lo); V(mat, Vector3.down, b, hi + u * r1); V(mat, Vector3.down, b, hi + v * r1); continue; }
+                if (r1 < 1e-3f) { V(mat, Vector3.up, a, lo + u * r0); V(mat, Vector3.up, a, lo + v * r0); V(mat, Vector3.up, b, hi); continue; }
+                // Smooth: every corner has its own normal
+                V(mat, u, a, lo + u * r0); V(mat, v, a, lo + v * r0); V(mat, v, b, hi + v * r1);
+                V(mat, u, a, lo + u * r0); V(mat, v, b, hi + v * r1); V(mat, u, b, hi + u * r1);
+            }
+    }
+
+    // Steel pole used in cities.
+    void Tube()
+    {
+        Post(Concrete, 12, 0, -2f, 0.95f, 0, 0.35f, 0.95f, 0, 0.35f, 0f);
+        Post(Steel, 12, 0, 0.3f, 0.56f, 0.5f, 0, 0.40f, 0.98f, 0, 0.20f, 1f, 0, 0f);
+        TubeRods();
+        rods.RemoveAll(r => r.ua.x == 0f && r.ub.x == 0f);
+        Angles();
+    }
+
+    void TubeRods()
+    {
+        Add(Steel, Vector3.zero, new Vector3(0, 0.5f, 0), 0.95f);
+        Add(Steel, new Vector3(0, 0.5f, 0), Vector3.up, 0.6f);
+        for (int a = 0; a < 3; a++)
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float y = Pylons.ArmY(Pylons.Tube, a), x = s * Pylons.ArmX(Pylons.Tube, a);
+                for (int k = -1; k <= 1; k += 2) Add(Steel, new Vector3(s * 0.006f, y - 0.012f, k * 0.004f), new Vector3(x, y, 0), 0.16f);
+                AddMetres(Insulator, new Vector3(x, y, 0), Vector3.zero, new Vector3(x, y, 0), Vector3.down * Pylons.Insulator(Pylons.Tube), 0.24f);
+            }
+    }
+
+    // Round concrete street pole, as in Taiwan: yellow and black band, three wires on top, telephone lines lower down.
+    void StreetPole()
+    {
+        Post(Concrete, 10, 0, -2f, 0.19f, 0, 0, 0.185f, 1f, 0, 0.11f, 1f, 0.02f, 0f);
+        Box(Steel, U(0, 1, 0), new Vector3(-1.12f, -0.17f, 0.10f), new Vector3(1.12f, -0.08f, 0.18f), 0, 0);
+        for (int s = -1; s <= 1; s += 2)
+            Quad(Steel, Vector3.forward, U(0, 1, 0), O(0, -0.75f, 0.14f), U(0, 1, 0), O(0, -0.68f, 0.14f), U(0, 1, 0), O(s * 0.75f, -0.12f, 0.14f), U(0, 1, 0), O(s * 0.75f, -0.17f, 0.14f));
+        for (int k = -1; k <= 1; k++)
+        {
+            Vector3 o = new Vector3(k * 1.02f, k == 0 ? 0f : -0.08f, k == 0 ? 0f : 0.14f);
+            rods.Add(new Rod { mat = Insulator, ua = Vector3.up, ub = Vector3.up, oa = o, ob = o + Vector3.up * 0.22f, wide = 0.16f });
+        }
+        Box(Steel, U(0, 0.76f, 0), new Vector3(0.10f, -0.03f, -0.03f), new Vector3(0.18f, 0.03f, 0.03f), 0, 0);
+        Box(Steel, U(0, 0.55f, 0), new Vector3(0.12f, -0.10f, -0.06f), new Vector3(0.24f, 0.10f, 0.06f), 0, 0);
+        for (int i = 0; i < 9; i++)                                                     // steps
+            Box(Steel, U(0, 0.36f + i * 0.065f, 0), new Vector3(i % 2 == 0 ? 0.1f : -0.30f, -0.012f, -0.012f), new Vector3(i % 2 == 0 ? 0.30f : -0.1f, 0.012f, 0.012f), 0, 0);
+        Angles();
+    }
+
+    void Transformer()
+    {
+        for (int s = -1; s <= 1; s += 2)
+        {
+            Vector3 at = new Vector3(s * 0.52f, 0, 0.05f);
+            int from = parts.Count;
+            Post(Steel, 12, 0.62f, 0, 0f, 0.62f, 0.02f, 0.29f, 0.62f, 1.0f, 0.29f, 0.62f, 1.10f, 0.20f, 0.62f, 1.12f, 0f);
+            for (int i = from; i < parts.Count; i++) { var p = parts[i]; p.offset += (Vector4)at; parts[i] = p; }
+            Vector3 pin = at + Vector3.up * 1.1f;
+            rods.Add(new Rod { mat = Insulator, ua = new Vector3(0, 0.62f, 0), ub = new Vector3(0, 0.62f, 0), oa = pin, ob = pin + Vector3.up * 0.3f, wide = 0.12f });
+        }
+        Box(Steel, U(0, 0.62f, 0), new Vector3(-0.8f, -0.10f, -0.06f), new Vector3(0.8f, 0f, 0.16f), 0, 0);
+        Angles();
+    }
+
+    void PoleRods()
+    {
+        Add(Concrete, Vector3.zero, Vector3.up, 0.30f);
+        AddMetres(Steel, Vector3.up, new Vector3(-1.1f, -0.12f, 0), Vector3.up, new Vector3(1.1f, -0.12f, 0), 0.10f);
+        for (int k = -1; k <= 1; k++) AddMetres(Insulator, Vector3.up, new Vector3(k * 1.02f, -0.1f, 0), Vector3.up, new Vector3(k * 1.02f, 0.14f, 0), 0.12f);
+    }
+
+    // Two legs and a bar, where a line enters a substation.
+    void FrameRods()
+    {
+        for (int s = -1; s <= 1; s += 2)
+        {
+            Vector3 foot = new Vector3(s * 0.5f, 0, 0), head = new Vector3(s * 0.5f, 1f, 0);
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 o = new Vector3(k % 2 == 0 ? -0.03f : 0.03f, 0, k < 2 ? -0.03f : 0.03f);
+                Add(Steel, foot + o - Vector3.up * 0.06f, head + o * 0.5f, 0.14f, 0, new Vector3(Mathf.Sign(o.x), 0, Mathf.Sign(o.z)));
+                for (int j = 0; j < 8; j++)
+                {
+                    Vector3 p = k == 0 ? new Vector3(0.03f, 0, -0.03f) : k == 1 ? new Vector3(0.03f, 0, 0.03f) : k == 2 ? new Vector3(-0.03f, 0, -0.03f) : new Vector3(-0.03f, 0, 0.03f);
+                    Add(Steel, Vector3.Lerp(foot + o, head + o * 0.5f, j / 8f), Vector3.Lerp(foot + p, head + p * 0.5f, (j + 1) / 8f), 0.06f);
+                }
+            }
+            Add(Steel, head, head + Vector3.up * 0.12f, 0.1f);
+        }
+        for (int k = 0; k < 4; k++)
+        {
+            Vector3 o = new Vector3(0, k % 2 == 0 ? -0.03f : 0.03f, k < 2 ? -0.03f : 0.03f);
+            Add(Steel, new Vector3(-0.5f, 0.98f, 0) + o, new Vector3(0.5f, 0.98f, 0) + o, 0.12f);
+            for (int j = 0; j < 12; j++)
+                Add(Steel, new Vector3(-0.5f + j / 12f, 0.98f + (k % 2 == 0 ? -0.03f : 0.03f), k < 2 ? -0.03f : 0.03f), new Vector3(-0.5f + (j + 1) / 12f, 0.98f + (k < 2 ? 0.03f : -0.03f), k % 2 == 0 ? 0.03f : -0.03f), 0.06f);
+        }
+        for (int w = 0; w < 6; w++)
+        {
+            float x = ((w & 1) == 0 ? -1f : 1f) * (0.12f + 0.16f * (w / 2));
+            AddMetres(Insulator, new Vector3(x, 0.96f, 0), Vector3.zero, new Vector3(x, 0.96f, 0), Vector3.down * 0.9f, 0.24f);
+        }
+    }
+
+    void LampRods()
+    {
+        Add(Steel, Vector3.zero, Vector3.up, 0.18f);
+        AddMetres(Steel, Vector3.up, new Vector3(0, -0.05f, 0), Vector3.up, new Vector3(-2.3f, 0.45f, 0), 0.10f);
+        AddMetres(Steel, Vector3.up, new Vector3(-2.2f, 0.48f, 0), Vector3.up, new Vector3(-3.0f, 0.48f, 0), 0.2f);
+    }
 
     void Pole()
     {
         Box(Wood, U(0, 0, 0), new Vector3(-0.14f, -3f, -0.14f), new Vector3(0.14f, 9f, 0.14f), 0, 0);
         Box(Wood, U(0, 0, 0), new Vector3(-1.1f, 8.25f, -0.08f), new Vector3(1.1f, 8.42f, 0.08f), 0, 0);
         for (int k = -1; k <= 1; k += 2)
-            Box(Insulator, U(0, 0, 0), new Vector3(k * PoleArm - 0.06f, 8.4f, -0.06f), new Vector3(k * PoleArm + 0.06f, PoleTop, 0.06f), 0, 0);
+            Box(Insulator, U(0, 0, 0), new Vector3(k * 0.95f - 0.06f, 8.4f, -0.06f), new Vector3(k * 0.95f + 0.06f, 8.7f, 0.06f), 0, 0);
         Box(Insulator, U(0, 0, 0), new Vector3(-0.06f, 9f, -0.06f), new Vector3(0.06f, 9.2f, 0.06f), 0, 0);
     }
 

@@ -244,7 +244,7 @@ public static class TownBuilder
     public static IEnumerator Build(TerrainGenSettings s, bool enabled, float2 start)
     {
         Towns.Clear();
-        if (s.map == 1) { if (enabled && Application.isPlaying) yield return TaiwanMap.BuildTowns(); yield break; }
+        if (s.map == 1) { if (enabled && Application.isPlaying) yield return TaiwanMap.BuildTowns(s); yield break; }
         DroppedRoads = RoadCount = 0;
         if (!enabled || Application.isEditor && !Application.isPlaying) yield break;
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -727,11 +727,12 @@ public static class TownBuilder
 
     public const float WireClear = 9f;
     public static float Sag(float span) => 0.02f * span + span * span * 4e-5f;
-    public const float LowestArm = 24f;
+    public const float PylonTall = 44f, LowestArm = 23.7f;
 
     static void PowerLines(in TerrainGenSettings s, List<Town> towns, List<int2> links, List<RoadSeg> segs, List<Building> list)
     {
         var spans = new List<PowerSpan>();
+        var supports = new List<Support>();
         TerrainGenSettings set = s;
         var taken = new HashSet<int2>();                     // 16 m squares with a building
         foreach (var b in list) taken.Add((int2)math.floor(b.pos / 16f));
@@ -743,16 +744,16 @@ public static class TownBuilder
             for (int i = 0; i < line.Count; i++)
             {
                 float2 d = dir;
-                list.Add(new Building { pos = line[i], half = new float2(2.6f, 2.6f), axis = d, ground = h[i], height = 40f, style = (int)BuildingStyle.Pylon });
+                list.Add(new Building { pos = line[i], half = new float2(2f, 2f), axis = d, ground = h[i], height = PylonTall, style = (int)BuildingStyle.Pylon });
+                supports.Add(new Support { pos = line[i], side = new float2(d.y, -d.x), ground = h[i], tall = PylonTall, kind = Pylons.Middle });
                 if (i == 0) continue;
-                float2 side = new float2(d.y, -d.x);
-                spans.Add(new PowerSpan { a = line[i - 1], b = line[i], sideA = side, sideB = side, groundA = h[i - 1], groundB = h[i] });
+                spans.Add(new PowerSpan { a = supports.Count - 2, b = supports.Count - 1, sag = Sag(math.distance(line[i - 1], line[i])) });
                 segs.Add(new RoadSeg { a = line[i - 1], b = line[i], half = 12f, kind = RoadSeg.Clearing });
             }
             Substation(s, line[0] - dir * 26f, dir, list, taken);
             Substation(s, line[line.Count - 1] + dir * 26f, dir, list, taken);
         }
-        Towns.Power = spans.ToArray();
+        Towns.SetPower(supports.ToArray(), spans.ToArray());
     }
 
     static (List<float2>, List<float>, float2) PlanLine(TerrainGenSettings s, List<Town> towns, int2 l)

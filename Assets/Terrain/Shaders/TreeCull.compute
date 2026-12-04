@@ -1,5 +1,7 @@
 #pragma kernel Cull
 #pragma kernel CullShadow
+#pragma kernel HideFirst
+#pragma kernel HideDown
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "CDLODHeight.hlsl"
 #include "Atmosphere.hlsl"
@@ -9,10 +11,58 @@ struct Cell { float2 offset; int slot; int count; };
 
 StructuredBuffer<Tree> _Pool;
 StructuredBuffer<Cell> _Visible;
-AppendStructuredBuffer<Tree> _Out0, _Out1, _Out2;
+AppendStructuredBuffer<Tree> _Out0, _Out1, _Out2, _Out3;
 float4 _Planes[6];
 float4 _CamPos;
-float4 _Distances;      // near, middle, far
+float4 _Distances;      // near, middle, far, close
+
+// ---- Trees hidden behind things in the last picture (see TreeHiding.cs). Far = small numbers.
+Texture2D<float> _HideDepth, _HideMap;
+RWTexture2D<float> _HideIn, _HideOut;
+float4 _HideSize, _HideOn;
+float4x4 _HideView;
+
+[numthreads(8, 8, 1)]
+void HideFirst(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= 256 || id.y >= 128) return;
+    int2 a = (int2)floor(id.xy * _HideSize.xy / float2(256, 128)), b = min((int2)ceil((id.xy + 1) * _HideSize.xy / float2(256, 128)), (int2)_HideSize.xy);
+    float far = 1;
+    for (int y = a.y; y < b.y; y++) for (int x = a.x; x < b.x; x++) far = min(far, _HideDepth.Load(int3(x, y, 0)));
+    _HideOut[id.xy] = far;
+}
+
+[numthreads(8, 8, 1)]
+void HideDown(uint3 id : SV_DispatchThreadID)
+{
+    int2 p = id.xy * 2;
+    _HideOut[id.xy] = min(min(_HideIn[p], _HideIn[p + int2(1, 0)]), min(_HideIn[p + int2(0, 1)], _HideIn[p + 1]));
+}
+
+bool Hidden(float3 mid, float3 half3)
+{
+    if (_HideOn.x < 0.5) return false;
+    float2 lo = 9, hi = -9;
+    float near = 0;
+    for (int i = 0; i < 8; i++)
+    {
+        float4 p = mul(_HideView, float4(mid + half3 * float3((i & 1) * 2.0 - 1, (i & 2) - 1.0, (i & 4) * 0.5 - 1), 1));
+        if (p.w < 1) return false;
+        float2 u = float2(p.x, -p.y) / p.w * 0.5 + 0.5;
+        lo = min(lo, u); hi = max(hi, u); near = max(near, p.z / p.w);
+    }
+    if (any(lo < 0) || any(hi > 1)) return false;            // was partly outside the last picture
+    float2 px = (hi - lo) * float2(256, 128);
+    int m = clamp((int)ceil(log2(max(max(px.x, px.y), 1) / 4)), 0, 7);
+    int2 size = int2(256 >> m, 128 >> m);
+    int2 a = min((int2)(lo * size), size - 1), b = min((int2)(hi * size), size - 1);
+    float far = 1;
+    for (int y = a.y; y <= b.y; y++) for (int x = a.x; x <= b.x; x++) far = min(far, _HideMap.Load(int3(x, y, m)));
+    return near < far * 0.998;
+}
+
+// Half width and height of each kind
+static const float2 Sizes[8] = { float2(7, 15), float2(4.8, 17), float2(4.8, 19), float2(4.4, 24), float2(6.2, 14), float2(6, 9), float2(1.6, 5), float2(2.4, 3) };
 
 // One row of groups per visible cell.
 [numthreads(64, 1, 1)]
@@ -47,18 +97,23 @@ void Cull(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    float2 big = Sizes[t.data & 7u] * (0.65 + 0.7 * ((t.data >> 8) & 0xFFu) / 255.0);
+    if (Hidden(t.pos + float3(0, big.y * 0.5 - EarthDrop(t.pos.xz, _CamPos.xz), 0), float3(big.x, big.y * 0.5 + 0.5, big.x))) return;
+
     // Mountain shadow, 0 = lit, packed into spare bits
     float shade = HillShadow(t.pos + float3(0, 4, 0), 2);
     t.data |= (uint)((1 - shade) * 31.0 + 0.5) << 3;
 
-    if (d < _Distances.x) _Out0.Append(t);
-    else if (d < _Distances.y) _Out1.Append(t);
-    else _Out2.Append(t);
+    d *= 0.88 + 0.24 * ((t.data >> 16) & 0xFFu) / 255.0;      // trees do not all change detail at the same distance
+    if (d < _Distances.w) _Out0.Append(t);
+    else if (d < _Distances.x) _Out1.Append(t);
+    else if (d < _Distances.y) _Out2.Append(t);
+    else _Out3.Append(t);
 }
 
 // Trees that can throw a shadow into view, including ones behind the camera.
-AppendStructuredBuffer<Tree> _Shadow0, _Shadow1;
-float4 _ShadowDistances;   // middle, far
+AppendStructuredBuffer<Tree> _Shadow0, _Shadow1, _Shadow2;
+float4 _ShadowDistances;   // middle, far, near
 
 [numthreads(64, 1, 1)]
 void CullShadow(uint3 id : SV_DispatchThreadID)
@@ -69,6 +124,7 @@ void CullShadow(uint3 id : SV_DispatchThreadID)
     t.pos.xz += cell.offset;
     float d = distance(t.pos, _CamPos.xyz);
     if (d > _ShadowDistances.y) return;
-    if (d < _ShadowDistances.x) _Shadow0.Append(t);
-    else _Shadow1.Append(t);
+    if (d < _ShadowDistances.z) _Shadow0.Append(t);
+    else if (d < _ShadowDistances.x) _Shadow1.Append(t);
+    else _Shadow2.Append(t);
 }

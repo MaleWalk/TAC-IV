@@ -4,6 +4,8 @@
 #include "Biome.hlsl"
 #include "Atmosphere.hlsl"
 #include "Roads.hlsl"
+#include "Rivers.hlsl"
+#include "GroundTextures.hlsl"
 
 // Plants grass, ferns and flowers on a grid around the camera. Grid sizes divide 4096, so origin moves do not show.
 struct Tuft { float3 pos; float2 slope; float shade, size; float3 color; uint data; float turn; };   // data: 0 grass, 1 tall grass, 2 fern, 3 flower
@@ -31,58 +33,100 @@ void Place(uint3 id : SV_DispatchThreadID)
     float roll = ((h >> 16) & 1023u) / 1023.0;
     uint h2 = Hash((cell & wrap) + 911);
     float2 p = (cell + jitter) * step;
-    float away = length(p - _CamPos.xz);
-    if (away > _Ring.y || roll > _Ring.w) return;
+    if (length(p - _CamPos.xz) > _Ring.y || roll > _Ring.w) return;
 
     float2 map = p + _TerrainOrigin.xy;
     float y = SampleLevel(map, 0);
     float3 mid = float3(p.x, y + 0.5, p.y);
-    if (distance(mid, _CamPos.xyz) > _Ring.y) return;
+    // All grids grow on top of each other, so a wide grid never starts suddenly. Every tuft has its own
+    // distance where it ends, and it sinks into the ground before that.
+    float away = distance(mid, _CamPos.xyz);
+    float ends = _Ring.y * (0.42 + 0.58 * frac(roll * 7.31));
+    if (away > ends) return;
     for (int i = 0; i < 6; i++) if (dot(_Planes[i].xyz, mid) + _Planes[i].w < -1.2) return;
 
     float above = y - _SeaLevel;
-    if (above < 3.5) return;
-    float3 cl = SampleClimate(map, y);
+    if (above < _Beach.y * 0.6) return;                                    // sand
+    float4 cover = SampleCover(map, 0);
+    float3 cl = SampleClimate(map, y, cover);
     float dx = (SampleLevel(map + float2(2, 0), 0) - SampleLevel(map - float2(2, 0), 0)) / 4;
     float dz = (SampleLevel(map + float2(0, 2), 0) - SampleLevel(map - float2(0, 2), 0)) / 4;
     float steep = 1 - 1 / sqrt(1 + dx * dx + dz * dz);
     float grows = smoothstep(0.12, 0.24, cl.x - _Wetness.y * 0.08) * lerp(0.12, 1, smoothstep(0.22, 0.45, cl.y)) * (1 - smoothstep(0.12, 0.22, steep));
-    grows *= lerp(1, smoothstep(2, 6, above), 1);
-    grows *= 1 - 0.85 * smoothstep(0.35, 0.75, BuiltUp(p + _TerrainOrigin.xy));
-    float patchy = 0.75 + 0.35 * DetailNoise(p, 16);
-    float pick = (h2 & 1023u) / 1023.0;
-    if (pick > grows * patchy) return;
+    grows *= smoothstep(_Beach.y * 0.6, _Beach.y * 1.15, above);
+    float pick = (h2 & 1023u) / 1023.0, many = saturate(grows * 1.6);      // poor ground: shorter grass more than less of it
+    if (pick > many) return;
+    float forest = ForestAmount(p, cl, y);
+    if (cover.z > 0.22) grows *= 1 - smoothstep(0.1, 0.7, Lot(p, cover.z * (1 - forest), 0.1).x);
+    grows *= 1 - saturate(cover.w * 1.4 - 0.4) * 0.93;                     // few on bare ground
+    if (cover.w < -0.35 && steep < 0.02) return;                           // ponds
+    many = saturate(grows * 1.6);
+    float4 na = GroundNoise(p, 2048, 0.1), nb = GroundNoise(p, 256, 0.1), nc = GroundNoise(p, 32, 0.1);
+
+    // Not in rivers, and only some on their stones
+    float4 river = RiverAt(p);
+    if (river.w > 0.1 && (river.x < 1.0 || river.x < 8 && y < river.y + 0.12)) return;
+    if (river.z < 4)
+    {
+        float green = RiverGreen(nb, nc) * saturate((river.x - 8) / 40);
+        many *= lerp(0.05, 1, max(green, saturate(river.z * 0.25 + 0.2)));
+    }
+
+    // Fields grow crops
+    float tall = 1, straw = 0, crop = smoothstep(0.42, 0.58, cover.y + (nc.z - 0.5) * 0.3) * (1 - forest) * (1 - smoothstep(0.015, 0.06, steep));
+    float3 cropColor = 0;
+    if (crop > 0.5)
+    {
+        Field fd = FieldAt(p, 0.2);
+        if (fd.lane > 0.4) return;
+        if (fd.bank < 0.3)
+        {
+            if (fd.grows < 0.95 && frac(fd.rows / 0.8 + 0.5) > 0.25 + fd.grows * 0.8) return;       // rows
+            if (pick > fd.grows * 1.15) return;
+            tall = fd.tall * 1.1; straw = fd.dry; cropColor = fd.color;
+        }
+        else crop = 0;
+    }
+    else crop = 0;
+    float patchy = crop > 0 ? 1 : 0.75 + 0.35 * DetailNoise(p, 16);
+    if (pick > many * patchy) return;
 
     // Not on roads
     uint from, to;
-    if (RoadRange(p, from, to))
+    float2 rp = ToRoads(p);
+    if (RoadRange(rp, from, to))
     {
         float t;
         for (uint k = from; k < to; k++)
         {
             RoadPiece r = _RoadPieces[_RoadList[k]];
-            if (RoadDistance(p, r, t) - r.halfWidth < ((r.kind & 3u) == 1u ? 2.4 : 1.2)) return;
+            if (RoadDistance(rp, r, t) - r.halfWidth < ((r.kind & 3u) == 1u ? 2.4 : 1.2)) return;
         }
     }
 
-    float forest = ForestAmount(p, cl, y);
     float kindRoll = ((h2 >> 10) & 1023u) / 1023.0;
     uint kind = 0;
-    if (kindRoll < 0.07 * forest + 0.004) kind = 2;
-    else if (kindRoll > 0.985 && cl.y > 0.3 && DetailNoise(p, 32) > 0.1) kind = 3;
+    if (kindRoll < (0.07 * forest + 0.004) * saturate(_Ring.x * 2) * 0.35) kind = 2;
+    else if (kindRoll > 1 - 0.03 * saturate(_Ring.x * 2) && cl.y > 0.3 && DetailNoise(p, 32) > 0.1) kind = 3;
     else if (DetailNoise(p, 64) > 0.25 && forest < 0.6) kind = 1;
+    if (crop > 0) kind = tall > 0.5 ? 1 : 0;
 
     Tuft g;
-    g.pos = float3(p.x, y + Detail(p, 1) * RoadDetail(p) - 0.02, p.y);
+    g.pos = float3(p.x, y + Detail(p, 1) * RoadDetail(p) * RiverDetail(river) * TownDetail(cover.z) - 0.02, p.y);
     g.slope = float2(dx, dz);
     g.shade = HillShadow(g.pos + float3(0, 0.5, 0), 1);
-    g.size = (0.7 + 0.6 * ((h >> 26) / 63.0)) * saturate((_Ring.y - away) / (_Ring.y * 0.25));
-    g.size *= lerp(0.55, 1, smoothstep(0.2, 0.5, cl.y)) * lerp(1, 0.75, forest);
-    float3 c = GroundColor(cl);
+    g.size = (0.7 + 0.6 * ((h >> 26) / 63.0)) * smoothstep(0, 1, (ends - away) / (ends * 0.3));
+    g.size *= lerp(0.55, 1, smoothstep(0.2, 0.5, cl.y)) * lerp(1, 0.75, forest) * lerp(0.5, 1, saturate(grows * 1.3));
+    float3 c = GrassColor(cl, GrassPatches(na, nb));
     c = lerp(c, CanopyColor(cl), forest * 0.65);
+    if (crop > 0) { c = cropColor; g.size = tall * (0.85 + 0.3 * ((h >> 26) / 63.0)) * smoothstep(0, 1, (ends - away) / (ends * 0.3)) * (kind == 1 ? 1.2 : 1.6); }
     g.color = c * (0.85 + 0.35 * ((h2 >> 20) & 255u) / 255.0);
-    g.data = kind | ((h2 >> 28) << 8);
+    g.data = kind | ((h2 >> 24) << 8) | ((uint)(_Ring.x * 8 + 0.5) << 16);      // bits 16+: how wide
     g.turn = (h2 & 255u) / 255.0 * 6.2832;
     // fine grain the size of the ground's own
-    if (_Ring.z > 0.5) _Near.Append(g); else _Far.Append(g);
+    // Blades become a picture. The picture grows first, then the blades go, so the tuft never gets lower.
+    float swap = (kind >= 2 ? 19 : 12) + 5 * frac(roll * 3.77), t = saturate((away - swap) / 4);
+    float size = g.size, blades = saturate(2 - 2 * t), picture = saturate(2 * t);
+    if (blades > 0) { g.size = size * blades; _Near.Append(g); }
+    if (picture > 0) { g.size = size * picture; _Far.Append(g); }
 }

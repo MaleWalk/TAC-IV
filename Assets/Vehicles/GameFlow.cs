@@ -54,6 +54,7 @@ public class GameFlow : MonoBehaviour
     {
         "Press M for a bigger map. It follows you while you drive.",
         "Press N any time to change the weather.",
+        "Press Tab to see your statistics and the controls.",
         "Turret guns follow your mouse. The circle shows where the gun points now. Green means ready.",
         "Hold the right mouse button to zoom in with turret guns.",
         "Big ship guns need time to turn. Aim early.",
@@ -78,6 +79,7 @@ public class GameFlow : MonoBehaviour
     void Awake()
     {
         Instance = this;
+        useGUILayout = false;                    // no automatic layout: less work each frame
         GameSettings.Load();
         oldMask = cam.cullingMask;
         cam.cullingMask = 0;                     // nothing to see yet
@@ -155,6 +157,7 @@ public class GameFlow : MonoBehaviour
         for (bool more = true; more;)
         {
             Timed(() => more = loader.Step());
+            WarmUp.Step(0.010f);
             yield return null;
         }
         loader.Dispose();
@@ -166,7 +169,7 @@ public class GameFlow : MonoBehaviour
         Timed(() => { foreach (var g in world) g.SetActive(true); });
         cam.cullingMask = oldMask;
         var hud = FindAnyObjectByType<VehicleHud>();
-        yield return Settle(0.90f, 1f, 30f, () => hud.Ready);
+        yield return Settle(0.90f, 1f, 30f, () => WarmUp.Step(0.010f) && hud.Ready);
         WorldReady = true;
         BackToGame();
     }
@@ -360,13 +363,13 @@ public class GameFlow : MonoBehaviour
         y -= 55f;
         Fill(new Rect(90, y, 900, 450), new Color(0, 0, 0, 0.6f));
         GUI.Label(new Rect(115, y + 10, 860, 530),
-            "<b>Jet</b>\nUp/Down: nose    Left/Right: roll    A/D: turn nose    W/S: engine    Left mouse: fire    Hold right mouse: look\n\n" +
+            "<b>Jet</b>\nUp/Down: nose    Left/Right: roll    A/D: turn nose    W/S: engine    Left mouse: fire    Space: drop bomb    Hold right mouse: look\n\n" +
             "<b>Cars</b>\nWASD or arrows: drive    Space: handbrake    F: flip upright\n\n" +
             "<b>Tank</b>\nW/S: drive    A/D: turn, also when standing still    1: cannon    2: machine gun    Space: brake\n\n" +
             "<b>Ships</b>\nW/S: engine    A/D: steer    X: stop engines\n\n" +
             "<b>Guns on the truck, tank and ships</b>\nMouse: aim, and the turret follows    Left mouse: fire    Right mouse: zoom in\n\n" +
             "<b>Soldier</b>\nWASD: move    Shift: run    Ctrl: crouch    Space: jump    Left mouse: fire    Right mouse: aim    1-4: weapon    R: reload\n\n" +
-            "<b>Everywhere</b>\nC: change view    M: map    N: weather and time of day    Scroll: camera distance    Esc: menu (or R, except on foot)", text);
+            "<b>Everywhere</b>\nC: change view    Tab: statistics    M: map    N: weather    Scroll: camera distance    Esc: menu (or R, except on foot)", text);
         return y + 470f;
     }
 

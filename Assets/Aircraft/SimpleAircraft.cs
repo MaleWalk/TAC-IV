@@ -27,12 +27,16 @@ public class SimpleAircraft : Vehicle
     public float HeightAboveGround { get; private set; }
 
     public override bool CameraRolls => true;
-    public override string Controls => "Arrows: pitch and roll    A/D: yaw    W/S: throttle";
+    public override string Controls => "Arrows: pitch and roll    A/D: yaw    W/S: throttle    Space: drop bomb (hold for more)";
     public override string MapLabel => "Map: 283 NM x 283 NM";
 
     float Altitude => Mathf.Max(0f, transform.position.y - SeaLevel);
     float AirDensity => 1.225f * Mathf.Exp(-Altitude / 8500f);
     float SoundSpeed => 340.3f * Mathf.Sqrt(Mathf.Max(216.65f, 288.15f - 0.0065f * Altitude) / 288.15f);
+
+    public float Mach => Speed / SoundSpeed;
+    public float Ias => Speed * Mathf.Sqrt(AirDensity / 1.225f);              // what the instruments feel, m/s
+    public float SeaHeight => SeaLevel;
 
     public override string HudText =>
         $"IAS  {Speed * Mathf.Sqrt(AirDensity / 1.225f) * MsToKnots:0} kt      TAS  {Speed * MsToKnots:0} kt      Mach  {Speed / SoundSpeed:0.00}\n" +
@@ -41,11 +45,15 @@ public class SimpleAircraft : Vehicle
         $"VS  {Velocity.y * MetresToFeet * 60f:+0;-0;0} ft/min\n" +
         $"HDG  {HeadingText}      G  {GForce:0.0}\n" +
         $"Throttle  {Throttle * 100:0}%\n" +
+        (Bombs ? Bombs.Left > 0 ? $"Mk 82 bombs  {Bombs.Left} / {BombRack.Most}\n" : $"Mk 82 bombs  loading {Bombs.Rearm * 100:0}%\n" : "") +
         $"Distance flown  {DistanceTravelled * MetresToNm:0.0} NM\n" +
         $"Time to cross the map  {TerrainGen.MapSize / Mathf.Max(Speed, 1f) / 60f:0} min";
 
     const float MaxAngle = 0.35f, LiftSlope = 4.5f, SideSlope = 2f, BodyRadius = 2f;
     float stickPitch, stickRoll, stickYaw, rollSpeed;
+
+    public BombRack Bombs { get; private set; }
+    void Awake() => Bombs = gameObject.AddComponent<BombRack>();
 
     public override bool FindSpawn(double3 near, out double3 map, out float heading)
     {
@@ -72,6 +80,8 @@ public class SimpleAircraft : Vehicle
         return true;
     }
 
+    bool crashed;
+
     public override void Place(Vector3 p, float heading)
     {
         p.y = Terrain.SurfaceHeight(p) + startHeightFt / MetresToFeet;
@@ -79,7 +89,9 @@ public class SimpleAircraft : Vehicle
         Velocity = transform.forward * (startSpeedKt / MsToKnots);
         rollSpeed = stickPitch = stickRoll = stickYaw = 0f;
         Throttle = 0.7f;
+        if (Bombs) Bombs.Fill();
         Notice = null;
+        crashed = false;
         HeightAboveGround = startHeightFt / MetresToFeet;
     }
 
@@ -163,6 +175,13 @@ public class SimpleAircraft : Vehicle
         float ground = CDLODTerrain.Instance.SurfaceHeight(transform.position);
         HeightAboveGround = transform.position.y - ground;
         Notice = HeightAboveGround < 150f && Velocity.y < -HeightAboveGround / 5f ? "PULL UP" : null;
-        if (HeightAboveGround < BodyRadius || Solids.Inside(transform.position, BodyRadius)) VehicleSelect.Instance.Open("You crashed. Choose your vehicle");
+        bool hitBuilding = Solids.Inside(transform.position, BodyRadius);
+        if (hitBuilding && Guns.Instance) Guns.Instance.Explode(transform.position, 14f, 4000f, 0, this, this);
+        if (HeightAboveGround < BodyRadius || hitBuilding)
+        {
+            if (!hitBuilding && !crashed && Guns.Instance) Guns.Instance.Explode(transform.position, 14f, 4000f, 0, this, this);     // a splash in water
+            crashed = true;
+            VehicleSelect.Instance.Open("You crashed. Choose your vehicle");
+        }
     }
 }

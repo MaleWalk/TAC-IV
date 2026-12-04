@@ -1,0 +1,154 @@
+#pragma kernel Place
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "CDLODHeight.hlsl"
+#include "Biome.hlsl"
+#include "Atmosphere.hlsl"
+#include "Roads.hlsl"
+#include "Rivers.hlsl"
+#include "GroundTextures.hlsl"
+
+// Scatters rocks on a grid around the camera: in river beds, on and below cliffs, on rocky shores, in high mountains, a few in
+// woods. Grid sizes divide 4096, so origin moves do not show.
+
+// pos = the ground below it. data: 0-2 shape, 3-10 turn, 11-15 light (hills and clouds), 16-20 moss, 21-25 snow, 26-31 random
+struct Rock { float3 pos; float size; float3 up; uint data; float3 tint; float water; };
+
+AppendStructuredBuffer<Rock> _Rocks0, _Rocks1, _Rocks2, _Rocks3, _Casters;
+float4 _Planes[6];
+float4 _CamPos;
+float4 _Ring;              // spacing, radius, smallest, biggest
+float4 _RockRules;         // x = amount, y = half the grid, z = how far rocks throw shadows
+
+uint Hash(int2 c)
+{
+    uint h = (uint)c.x * 374761393u + (uint)c.y * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+
+[numthreads(8, 8, 1)]
+void Place(uint3 id : SV_DispatchThreadID)
+{
+    float step = _Ring.x;
+    int2 cell = (int2)floor(_CamPos.xz / step) + (int2)id.xy - (int)_RockRules.y;
+    int wrap = (int)(4096.0 / step) - 1;
+    uint h = Hash((cell & wrap) + (int)(step * 64) + 77), h2 = Hash((cell & wrap) + 911 + (int)step), h3 = Hash((cell & wrap).yx + 3041 + (int)step);
+    float2 p = (cell + float2(h & 255u, (h >> 8) & 255u) / 255.0) * step;
+    float roll = ((h >> 16) & 1023u) / 1023.0, big = (h2 & 1023u) / 1023.0, chance = ((h2 >> 10) & 4095u) / 4095.0;
+    float flat = length(p - _CamPos.xz);
+    if (flat > _Ring.y) return;
+
+    float2 map = p + _TerrainOrigin.xy;
+    float y = SampleLevel(map, 0), up = y - _SeaLevel;
+    if (up < -0.8) return;                                   // under the sea
+    float size = lerp(_Ring.z, _Ring.w, big * big * big);    // most are small
+    float3 mid = float3(p.x, y, p.y);
+    float away = distance(mid, _CamPos.xyz);
+    // Every rock has its own distance where it ends, and it sinks into the ground before that
+    float ends = _Ring.y * (0.45 + 0.55 * frac(roll * 7.31));
+    if (away > ends) return;
+    bool seen = true, near = away < _RockRules.z;
+    for (int i = 0; i < 6; i++)
+    {
+        float d = dot(_Planes[i].xyz, mid) + _Planes[i].w;
+        if (d < -size * 0.8) seen = false;
+        if (d < -size - 10) near = false;
+    }
+    if (!seen && !near) return;
+
+    // --- How many rocks belong here ---
+    float4 cover = SampleCover(map, 0);
+    if (cover.y > 0.42 || cover.z > 0.30) return;            // fields and towns
+    float dx = (SampleLevel(map + float2(2, 0), 0) - SampleLevel(map - float2(2, 0), 0)) / 4;
+    float dz = (SampleLevel(map + float2(0, 2), 0) - SampleLevel(map - float2(0, 2), 0)) / 4;
+    float3 n = normalize(float3(-dx, 1, -dz));
+    float steep = 1 - n.y;
+    if (cover.w < -0.30 && steep < 0.02) return;             // ponds
+    float3 cl = SampleClimate(map, y, cover);
+    float forest = ForestAmount(p, cl, y) * (1 - smoothstep(0.30, 0.44, steep)), taiwan = _CoverRules.x;
+    float4 na = GroundNoise(p, 2048, 0.1), nb = GroundNoise(p, 256, 0.1), nc = GroundNoise(p, 32, 0.1);
+    float grain = (nb.x - 0.5) * 1.1 + (nc.y - 0.5) * 1.3;
+    float tiny = step < 0.75 ? 1 : 0, small = step > 0.75 && step < 2 ? 1 : 0, middle = step > 2 && step < 8 ? 1 : 0, large = step > 8 ? 1 : 0;
+    float heap = lerp(0.25, 1.9, smoothstep(0.38, 0.66, nc.z * 0.55 + nb.w * 0.45));                  // rocks lie together
+
+    // River beds: the same stony and sandy places the ground shader paints
+    float4 river = RiverAt(p);
+    float inRiver = (river.w > 0.1 ? 1.0 : 0.0), hills = smoothstep(12, 110, up);
+    float rough = (nc.x - 0.5) * 10 + (nb.z - 0.5) * 18;
+    float bed = saturate(0.5 - (river.z + rough * saturate(river.w * 0.04 + (river.w <= 0 ? 1 : 0))) / 5) * (river.z < 500 ? 1 : 0);
+    bed = max(bed, saturate(1 - max(river.x, 0) / 3.0) * inRiver * 0.8) * (1 - smoothstep(0.16, 0.32, steep));
+    float sandy = smoothstep(0.50, 0.62, nb.y * 0.55 + nc.y * 0.45), green = RiverGreen(nb, nc) * saturate((river.x - 8) / 40);
+    float stony = (1 - 0.94 * sandy) * (1 - 0.8 * green);
+    float share = bed * stony * heap * (tiny * 0.55 + small * 0.55 + middle * lerp(0.08, 0.26, hills) + large * lerp(0.006, 0.07, hills));
+    share *= 1 + 1.2 * inRiver * saturate(1 - abs(river.x) / 4);                                      // more where the water runs
+    float depth = river.y - y;
+    if (inRiver > 0 && river.x < 1 && depth > 0.02)
+    {
+        if (depth > size * 0.5) return;                      // would not stick out
+        share *= lerp(0.10, 0.75, hills);
+    }
+
+    // Steep rock, and what fell off it
+    float rocky = smoothstep(lerp(0.16, 0.26, taiwan), lerp(0.30, 0.40, taiwan), steep + grain * 0.06);
+    rocky = max(rocky, (1 - smoothstep(0.07, 0.15, cl.x + grain * 0.03)) * 0.7) * (1 - bed);
+    float ledge = rocky * (1 - smoothstep(0.30, 0.45, steep));          // nothing stays on a slope steeper than about 55 degrees
+    share += ledge * heap * heap * 0.6 * (tiny * 0.10 + small * 0.14 + middle * 0.085 + large * 0.16);
+    float2 uphill = -n.xz / max(length(n.xz), 1e-3);
+    float over = (SampleLevel(map + uphill * 14, 0) - y) / 14;
+    share += smoothstep(0.75, 1.25, over) * (1 - rocky) * (1 - bed) * heap * (tiny * 0.22 + small * 0.26 + middle * 0.13 + large * 0.09);
+
+    // Bare ground, high mountains, shores, woods
+    float shore = 1 - smoothstep(2.5, 7, up);
+    float bare = smoothstep(0.38, 0.62, cover.w + (nc.w - 0.5) * 0.5) * (1 - forest) * (1 - shore) * (1 - bed);
+    share += bare * heap * (tiny * 0.20 + small * 0.18 + middle * 0.03 + large * 0.012);
+    share += (1 - smoothstep(0.15, 0.25, cl.x)) * (1 - bed) * heap * (tiny * 0.03 + small * 0.06 + middle * 0.025 + large * 0.03);
+    float wild = shore * saturate(smoothstep(0.03, 0.12, steep) + smoothstep(0.60, 0.70, na.w));
+    share += wild * (river.z > 30 ? 1 : 0) * heap * (tiny * 0.18 + small * 0.22 + middle * 0.16 + large * 0.10);
+    if (up < 0.5 && wild < 0.2) return;
+    share += forest * heap * (small * 0.012 + middle * 0.016 * saturate(0.3 + steep * 7) + large * 0.05 * smoothstep(0.03, 0.15, steep));
+    if (chance > share * _RockRules.x) return;
+
+    // Not on roads
+    float edge = 1000;
+    uint from, to;
+    float2 rp = ToRoads(p);
+    if (RoadRange(rp, from, to))
+    {
+        float t;
+        for (uint k = from; k < to; k++)
+        {
+            RoadPiece r = _RoadPieces[_RoadList[k]];
+            edge = min(edge, RoadDistance(rp, r, t) - r.halfWidth - ((r.kind & 3u) == 1u ? 1.2 : 0));
+        }
+        if (edge < size * 0.6 + 1.0) return;
+    }
+
+    float lod = saturate((flat / max(_TerrainCam.w, 1) - 0.6) / 0.4);
+    Rock g;
+    g.pos = float3(p.x, y + Detail(p, lod) * smoothstep(1, 5, edge) * RiverDetail(river) * TownDetail(cover.z), p.y);
+    float ease = smoothstep(0, 1, (ends - away) / (ends * 0.3));
+    g.size = size * ease;
+    float3 tilt = float3((h3 & 255u) / 127.5 - 1, 0, ((h3 >> 8) & 255u) / 127.5 - 1);
+    g.up = normalize(lerp(float3(0, 1, 0), n, 0.75) + tilt * lerp(0.22, 0.35, rocky));
+    float round_ = saturate(bed * 1.4 + wild * 0.5);                                                  // water makes rocks round
+    uint shape = (((h3 >> 16) & 255u) / 255.0 < round_ ? 4u : 0u) + ((h3 >> 24) & 3u);
+    float light = HillShadow(g.pos + float3(0, size * 0.5 + 0.3, 0), 1) * CloudShadow(g.pos);
+    float moss = taiwan * saturate(forest * 1.1 + smoothstep(0.45, 0.75, cl.y) * 0.5 + (nb.z - 0.5) * 1.2) * smoothstep(0.2, 0.32, cl.x) * (1 - bed * 0.9) * (1 - shore);
+    float snow = 1 - smoothstep(0.0, 0.06, cl.x + grain * 0.04 - _Wetness.y * 0.28);
+    uint turn = (h >> 24) & 255u, random = (h2 >> 22) & 63u;
+    g.data = shape | (turn << 3) | ((uint)(light * 31.0 + 0.5) << 11) | ((uint)(moss * 31.0 + 0.5) << 16) | ((uint)(snow * 31.0 + 0.5) << 21) | (random << 26);
+    // Stones in rivers come from many places: from dark to nearly white
+    float tone = random / 63.0;
+    float3 stones = lerp(float3(0.85, 0.88, 0.92), float3(2.05, 2.02, 1.95), tone * tone);
+    if (((h3 >> 4) & 15u) < 2u) stones *= float3(1.12, 0.96, 0.86);
+    g.tint = lerp(float3(1.30, 1.36, 1.44) * (0.82 + 0.4 * tone), stones, round_) * (1 + 0.3 * (na.w - 0.5));
+    g.water = inRiver > 0 && river.x < 6 ? river.y : up < 1.5 ? _SeaLevel : -1e6;
+
+    if (near && g.size / away > 0.011) _Casters.Append(g);
+    if (!seen) return;
+    float look = g.size / away * (0.85 + 0.3 * roll);
+    if (look > 0.20) _Rocks0.Append(g);
+    else if (look > 0.05) _Rocks1.Append(g);
+    else if (look > 0.012) _Rocks2.Append(g);
+    else if (look > 0.0012) _Rocks3.Append(g);
+}

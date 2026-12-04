@@ -19,6 +19,9 @@ public class VehicleGun : MonoBehaviour
     Vector3 carrier;
     public Trigger Trigger { get; private set; }
     public bool HasTwo => coax != null;
+    public Trigger Cannon => cannon;
+    public Trigger Coax => coax;
+    public Trigger Second => secondTrigger;
     public void Use(int i) { if (HasTwo) Trigger = i == 0 ? cannon : coax; }
     Vector3 Muzzle => coax != null && Trigger == coax ? turret.OnBarrel(CoaxAt) : turret.Muzzle;
     public bool TestFire { get; set; }

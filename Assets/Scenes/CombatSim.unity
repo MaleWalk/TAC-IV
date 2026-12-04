@@ -1775,6 +1775,54 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 705882532}
   m_Mesh: {fileID: 0}
+--- !u!1 &739078601
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 739078603}
+  - component: {fileID: 739078602}
+  m_Layer: 0
+  m_Name: Rocks
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 0
+--- !u!114 &739078602
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 739078601}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2951052ec8f60a1419d3179bd2b52c99, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::RockRenderer
+  cam: {fileID: 295545286}
+  material: {fileID: 2100000, guid: eef52e6a621accc44ab956b3f5eab07b, type: 2}
+  placer: {fileID: 7200000, guid: 1dc956c01678eca45bdb331f331ef93e, type: 3}
+  amount: 1
+--- !u!4 &739078603
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 739078601}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &859725268
 GameObject:
   m_ObjectHideFlags: 0
@@ -2503,6 +2551,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1108125665}
   - component: {fileID: 1108125664}
+  - component: {fileID: 1108125666}
   m_Layer: 0
   m_Name: Picture Settings
   m_TagString: Untagged
@@ -2542,6 +2591,29 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1108125666
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1108125663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c12d58f1d9bfab54088011a760009c25, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PictureEffects
+  rays: 1
+  flare: 1
+  adapt: 0.32
+  darkest: 0.4
+  brightest: 0.6
+  seconds: 1.3
+  normal: -1.9
+  sharpen: 0.3
+  cam: {fileID: 295545286}
+  material: {fileID: 2100000, guid: 9d4e5b9f2feed764abade6cd726a8d2b, type: 2}
+  measure: {fileID: 7200000, guid: 21c73b0cb71a91a4ab86553103852ab3, type: 3}
 --- !u!1 &1114096523
 GameObject:
   m_ObjectHideFlags: 0
@@ -2674,6 +2746,7 @@ MonoBehaviour:
   material: {fileID: 2100000, guid: a0b21fa41f02a9347adc4fa42126eaf0, type: 2}
   cullShader: {fileID: 7200000, guid: b20780a2add347844b36dc7952649f22, type: 3}
   viewDistance: 5000
+  closeDistance: 55
   nearDistance: 200
   middleDistance: 1200
   shadowDistance: 1200
@@ -3187,6 +3260,7 @@ MonoBehaviour:
   - {fileID: 1250359881}
   - {fileID: 280660938}
   - {fileID: 934273215}
+  - {fileID: 739078601}
   - {fileID: 176823681}
   - {fileID: 1777311766}
   - {fileID: 1114096523}
@@ -4181,3 +4255,4 @@ SceneRoots:
   - {fileID: 415775345}
   - {fileID: 1595911522}
   - {fileID: 1896964489}
+  - {fileID: 739078603}

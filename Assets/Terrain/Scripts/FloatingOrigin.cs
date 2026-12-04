@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Unity.Mathematics;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
 // Keeps the player near Unity's (0,0,0), where positions are precise.
@@ -92,8 +94,40 @@ public class FloatingOrigin : MonoBehaviour
             if (line.useWorldSpace)
                 for (int i = 0; i < line.positionCount; i++) line.SetPosition(i, line.GetPosition(i) + d);
         foreach (var ps in FindObjectsByType<ParticleSystem>(FindObjectsSortMode.None)) MoveParticles(ps, d);
+        MoveCameraMemory(d);
 
         Shifted?.Invoke(d);
+    }
+
+    // Smoothing of edges (TAA) remembers where the camera was last frame. Move that too, or it thinks the camera
+    // jumped 4 km, throws away what it remembers, and everything shimmers for a frame. Unity keeps this hidden,
+    // so it is reached by name; if Unity renames it, this does nothing.
+    static FieldInfo memoryField;
+    static FieldInfo[] matrixFields, placeFields;
+    static void MoveCameraMemory(Vector3 d)
+    {
+        const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+        var back = Matrix4x4.Translate(-d);
+        foreach (var cam in Camera.allCameras)
+        {
+            if (!cam.TryGetComponent(out UniversalAdditionalCameraData data)) continue;
+            memoryField ??= typeof(UniversalAdditionalCameraData).GetField("m_MotionVectorsPersistentData", hidden);
+            object memory = memoryField?.GetValue(data);
+            if (memory == null) continue;
+            if (matrixFields == null)
+            {
+                var type = memory.GetType();
+                matrixFields = Array.FindAll(Array.ConvertAll(new[] { "m_View", "m_ViewProjection", "m_PreviousView", "m_PreviousViewProjection", "m_PreviousPreviousView" },
+                    n => type.GetField(n, hidden)), f => f != null && f.FieldType == typeof(Matrix4x4[]));
+                placeFields = Array.FindAll(Array.ConvertAll(new[] { "m_worldSpaceCameraPos", "m_previousWorldSpaceCameraPos", "m_previousPreviousWorldSpaceCameraPos" },
+                    n => type.GetField(n, hidden)), f => f != null && f.FieldType == typeof(Vector3));
+            }
+            // A point now at p was at p - d: the old matrices see it right if they first move it back
+            foreach (var f in matrixFields)
+                if (f.GetValue(memory) is Matrix4x4[] m)
+                    for (int i = 0; i < m.Length; i++) m[i] = m[i] * back;
+            foreach (var f in placeFields) f.SetValue(memory, (Vector3)f.GetValue(memory) + d);
+        }
     }
 
     static void MoveParticles(ParticleSystem ps, Vector3 d)

@@ -38,6 +38,7 @@ public class Car : Vehicle
     readonly bool[] atWall = new bool[Feelers];
 
     public int WheelsOnGround { get; private set; }
+    public bool Handbrake => handbrake;
     public float ForwardSpeed => Vector3.Dot(Velocity, transform.forward);
 
     public override string Controls => parts ? "W/S: gas and brake    A/D: steer    1-6: gear    7: reverse    0: neutral    E/Q: gear up/down    G: automatic    Space: handbrake    F: flip    C: inside"
@@ -83,10 +84,7 @@ public class Car : Vehicle
 
     static float ForestAt(double x, double z)
     {
-        var s = Terrain.settings;
-        float h = MapHeight(x, z, 16f);
-        float3 c = TerrainGen.Climate(x, z, s);
-        return TerrainGen.Forest(new double2(x, z), TerrainGen.Temperature(c.x, h, s.seaLevel), c.y, c.z, h, s.seaLevel);
+        return Ground.Forest(x, z, MapHeight(x, z, 16f), Terrain.settings);
     }
 
     public override void Place(Vector3 p, float heading)

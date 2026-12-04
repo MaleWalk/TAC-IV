@@ -47,10 +47,35 @@ public static class Rivers
     public static RiverSeg Get(int i) => shared.Data.segs[i];
 
     // For drawing: segment index -> bend directions and distance along the river.
-    public struct DrawInfo { public float2 sideA, sideB; public float distance, fadeA, fadeB, slopeA, slopeB; }
-    public static DrawInfo[] Draw { get; private set; }      // set in Clear, so Burst can compile this class
+    // bed = how far the stony bed reaches from the middle: left and right at a, left and right at b.
+    public struct DrawInfo { public float2 sideA, sideB; public float distance, fadeA, fadeB, slopeA, slopeB; public float4 bed; }
+    public static NativeArray<DrawInfo> Draw { get; private set; }      // no starting value, so Burst can compile this class
 
-    public static float Depth(float half) => math.clamp(0.9f + half * 0.10f, 1.2f, 7f);
+    // These three match Rivers.hlsl. Real rivers are shallow, with water that does not reach the top of the banks, and banks of stones.
+    public static float Depth(float half) => shared.Data.real != 0 ? math.clamp(0.8f + half * 0.045f, 1.0f, 4.2f) : math.clamp(0.9f + half * 0.10f, 1.2f, 7f);
+
+    // How far the water lies below the banks.
+    public static float Low(float half, float level) => shared.Data.real == 0 ? 0f
+        : math.min(Depth(half) * 0.3f, 1.2f) * math.smoothstep(6f, 20f, half) * math.smoothstep(2f, 5f, level - shared.Data.sea);
+
+    // Banks of stones in the water, 0..1.
+    static float Bar(double2 p, float half, float level)
+    {
+        float most = math.smoothstep(10f, 30f, half) * math.smoothstep(3f, 6f, level - shared.Data.sea);
+        if (most <= 0f) return 0f;
+        return most * math.smoothstep(0.08f, 0.34f, TerrainGen.DetailNoise(p, 64f) * 0.65f + TerrainGen.DetailNoise(p, 16f) * 0.35f);
+    }
+
+    // Real banks are uneven: the water is narrower in places, never wider. Matches RiverUneven in Rivers.hlsl.
+    static float Uneven(double2 p, float half, float level)
+    {
+        float most = math.min(half * 0.45f, 12f) * math.smoothstep(4f, 12f, half) * math.smoothstep(3f, 6f, level - shared.Data.sea);
+        if (shared.Data.real == 0 || most <= 0f) return 0f;
+        return most * math.smoothstep(-0.35f, 0.65f, TerrainGen.DetailNoise(p, 64f) * 0.6f + TerrainGen.DetailNoise(p, 32f) * 0.4f);
+    }
+
+    // Small bumps of the ground fade out at the water. Matches RiverDetail in Rivers.hlsl.
+    public static float DetailAmount(double x, double z) => math.smoothstep(0.5f, 6f, WaterEdge(x, z, out _, out _));
 
     static float DistanceTo(double2 p, in RiverSeg s, out float t)
     {
@@ -78,10 +103,16 @@ public static class Rivers
             float half = math.lerp(s.halfA, s.halfB, t), level = math.lerp(s.levelA, s.levelB, t);
             float e = d - half;
             if (e > (r.real != 0 ? RealReach : Reach)) continue;
+            e += Uneven(p, half, level);
             if (e < 0f)
             {
-                float m = d / half;
-                roof = math.min(roof, level - Depth(half) * (1f - m * m));
+                float m = 1f + e / half, bed = level - Depth(half) * (1f - m * m);
+                if (r.real != 0)
+                {
+                    float top = level - Low(half, level) + 0.4f, bar = top > bed ? Bar(p, half, level) : 0f;
+                    bed = math.lerp(bed, math.max(bed, top), bar * (1f - m * m * m * m));
+                }
+                roof = math.min(roof, bed);
                 floor = math.max(floor, roof);
                 continue;
             }
@@ -96,7 +127,14 @@ public static class Rivers
         return math.min(math.max(h, floor), roof);
     }
 
-    // Distance past the bank of the closest river (negative = in the water). 1000 if there is none.
+    // Distance past the edge of the water, with its uneven banks.
+    public static float WaterEdge(double x, double z, out float level, out float half)
+    {
+        float e = BankDistance(x, z, out level, out half);
+        return e < 1000f ? e + Uneven(new double2(x, z), half, level) : e;
+    }
+
+    // Distance past the bank of the closest river (negative = in the river). 1000 if there is none.
     public static float BankDistance(double x, double z, out float level) => BankDistance(x, z, out level, out _);
 
     public static float BankDistance(double x, double z, out float level, out float half)
@@ -258,7 +296,7 @@ public static class Rivers
         if (!enabled) yield break;
         if (settings.map == 1)
         {
-            yield return TaiwanMap.ReadRivers((c, p) => Real(settings, c, p));
+            yield return TaiwanMap.ReadRivers((c, p, bed) => Real(settings, c, p, bed));
             yield break;
         }
         var height = new NativeArray<float>(N * N, Allocator.Persistent);
@@ -290,7 +328,8 @@ public static class Rivers
         ref RiverData r = ref shared.Data;
         if (r.ready != 0) { r.segs.Dispose(); r.start.Dispose(); r.list.Dispose(); }
         r = default;
-        Draw = Array.Empty<DrawInfo>();
+        if (Draw.IsCreated) Draw.Dispose();
+        Draw = default;
     }
 
     static float2 Centre(int c) => new float2((c % N + 0.5f) * Cell, (c / N + 0.5f) * Cell);
@@ -438,18 +477,19 @@ public static class Rivers
                 {
                     sideA = Side(ch.points, i), sideB = Side(ch.points, i - 1), distance = dist % 4096f,
                     fadeA = Fade(ch, i, seaLevel), fadeB = Fade(ch, i - 1, seaLevel),
-                    slopeA = Slope(ch, i), slopeB = Slope(ch, i - 1)
+                    slopeA = Slope(ch, i), slopeB = Slope(ch, i - 1),
+                    bed = new float4(ch.half[i], ch.half[i], ch.half[i - 1], ch.half[i - 1]) * 1.15f + 2f
                 };
                 dist += math.distance(s.a, s.b);
                 r.segs.Add(s);
             }
         }
-        Draw = draw;
+        Draw = new NativeArray<DrawInfo>(draw, Allocator.Persistent);
         Sort(seaLevel);
     }
 
     // Real rivers: chains of points, upstream first. Point = x, z, water height, half width.
-    static void Real(in TerrainGenSettings settings, int[] chains, float4[] p)
+    static void Real(in TerrainGenSettings settings, int[] chains, float4[] p, float2[] bed)
     {
         ref RiverData r = ref shared.Data;
         r.real = 1;
@@ -475,12 +515,12 @@ public static class Rivers
             {
                 float4 a = p[f + i], b = p[f + i + 1];
                 r.segs.Add(new RiverSeg { a = a.xy, b = b.xy, levelA = a.z, levelB = b.z, halfA = a.w, halfB = b.w });
-                draw.Add(new DrawInfo { sideA = SideAt(i), sideB = SideAt(i + 1), distance = dist % 4096f, fadeA = FadeAt(i), fadeB = FadeAt(i + 1), slopeA = SlopeAt(i), slopeB = SlopeAt(i + 1) });
+                draw.Add(new DrawInfo { sideA = SideAt(i), sideB = SideAt(i + 1), distance = dist % 4096f, fadeA = FadeAt(i), fadeB = FadeAt(i + 1), slopeA = SlopeAt(i), slopeB = SlopeAt(i + 1), bed = new float4(bed[f + i], bed[f + i + 1]) });
                 dist += math.distance(a.xy, b.xy);
             }
             f += n;
         }
-        Draw = draw.ToArray();
+        Draw = new NativeArray<DrawInfo>(draw.ToArray(), Allocator.Persistent);
         Sort(sea);
     }
 

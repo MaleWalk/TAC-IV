@@ -27,6 +27,7 @@ public class Ocean : MonoBehaviour
     void Start()
     {
         seaLevel = CDLODTerrain.Instance.settings.seaLevel;
+        if (!SeaFoam.Instance) gameObject.AddComponent<SeaFoam>();
         MakeWaves();
         mesh = BuildDisc();
     }

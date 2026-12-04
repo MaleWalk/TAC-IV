@@ -20,6 +20,7 @@ public abstract class Vehicle : MonoBehaviour
     public double DistanceTravelled { get; protected set; }
     public string Notice { get; protected set; }            // short warning on screen
     public float Speed => Velocity.magnitude;
+    public float LastShot { get; set; } = -99f;             // enemies hear it and see the flash
 
     public virtual bool CameraRolls => false;               // aircraft tilt the camera, others don't
     [Header("Health")]
@@ -37,6 +38,7 @@ public abstract class Vehicle : MonoBehaviour
     public virtual void Hurt(float damage, int fromTeam)
     {
         if (invincible || Wrecked || fromTeam == 1 || damage < armour) return;                // no damage from your own side
+        Stats.Hurt(this, Mathf.Min(damage, Health));
         Health -= damage;
         if (Health > 0f) return;
         Health = 0f;
@@ -114,5 +116,5 @@ public abstract class Vehicle : MonoBehaviour
         return false;
     }
 
-    protected static float MapHeight(double x, double z, float spacing = 2f) => TerrainGen.Height(x, z, Terrain.settings, spacing);
+    protected static float MapHeight(double x, double z, float spacing = 2f) => Ground.Land(x, z, Terrain.settings, spacing);
 }

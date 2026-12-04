@@ -5,10 +5,12 @@ using UnityEngine.InputSystem;
 public class WeatherMenu : MonoBehaviour
 {
     public static bool IsOpen { get; set; }
+    public static WeatherMenu Instance { get; private set; }
 
     static readonly string[] Names = { "Clear", "Some clouds", "Overcast", "Rain  (snow where it is cold)", "Thunderstorm", "Fog" };
-    GUIStyle button, title, small;
+    bool sliding;
 
+    void Awake() => Instance = this;
     void OnEnable() => IsOpen = false;
 
     static bool Playing => !GameFlow.Covering && VehicleSelect.Instance && !VehicleSelect.Instance.IsOpen && VehicleSelect.Instance.Current;
@@ -27,43 +29,36 @@ public class WeatherMenu : MonoBehaviour
 
     static void Auto() => WorldWeather.Instance.ChangeByItself(!WorldWeather.Instance.changeByItself);
 
-    void OnGUI()
+    public void Draw()
     {
-        if (!IsOpen || !Playing) return;
-        float scale = Screen.height / 900f;
-        GUI.matrix = Matrix4x4.Scale(Vector3.one * scale);
+        if (!IsOpen || !Playing) { sliding = false; return; }
         var w = WorldWeather.Instance;
-        button ??= new GUIStyle(GUI.skin.button) { fontSize = 19, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(16, 8, 4, 4) };
-        title ??= new GUIStyle(GUI.skin.label) { fontSize = 24, fontStyle = FontStyle.Bold };
-        small ??= new GUIStyle(GUI.skin.label) { fontSize = 15 };
-
-        var box = new Rect(Screen.width / scale - 400f - (MapView.IsOpen ? MapView.Wide + 20f : 0f), MapView.IsOpen ? 20f : 280f, 380f, 590f);
-        GUI.color = new Color(0, 0, 0, 0.72f);
-        GUI.DrawTexture(box, Texture2D.whiteTexture);
-        GUI.color = Color.white;
+        var box = new Rect(HudParts.W - 400f - (MapView.IsOpen ? MapView.Wide + 20f : 0f), MapView.IsOpen ? 20f : 280f, 380f, 590f);
+        HudParts.Panel(box, new Color(0.02f, 0.03f, 0.05f, 0.80f));
         float x = box.x + 18f, y = box.y + 12f;
-        GUI.Label(new Rect(x, y, 300, 36), "Weather", title);
-        if (GUI.Button(new Rect(box.xMax - 50f, y, 36, 34), "X", button)) IsOpen = false;
+        HudParts.Text(x, y + 18f, "Weather", 24, HudParts.Ink, TextAnchor.MiddleLeft, true);
+        if (HudParts.Button(new Rect(box.xMax - 50f, y, 36, 34), "X", 19)) IsOpen = false;
         y += 48f;
         for (int i = 0; i < Names.Length; i++, y += 50f)
-        {
-            bool now = (int)w.kind == i;
-            GUI.backgroundColor = now ? new Color(0.35f, 0.75f, 1f) : Color.white;
-            if (GUI.Button(new Rect(x, y, 344, 44), $"{i + 1}   {Names[i]}{(now ? "   ✓" : "")}", button)) w.Pick((WeatherKind)i);
-        }
+            if (HudParts.Button(new Rect(x, y, 344, 44), Words.Say().Num(i + 1).Add("   ").Add(Names[i]), 19, (int)w.kind == i, TextAnchor.MiddleLeft)) w.Pick((WeatherKind)i);
         y += 6f;
-        GUI.backgroundColor = w.changeByItself ? new Color(0.45f, 0.9f, 0.5f) : Color.white;
-        if (GUI.Button(new Rect(x, y, 344, 44), $"7   Changes by itself: {(w.changeByItself ? "on" : "off")}", button)) Auto();
-        GUI.backgroundColor = Color.white;
+        if (HudParts.Button(new Rect(x, y, 344, 44), Words.Say("7   Changes by itself: ").Add(w.changeByItself ? "on" : "off"), 19, w.changeByItself, TextAnchor.MiddleLeft)) Auto();
         y += 56f;
-        float hour = WorldWeather.Hour;
-        int minutes = Mathf.RoundToInt(hour * 60f) % 1440;
-        GUI.Label(new Rect(x, y, 344, 34), $"Time of day   {minutes / 60:00}:{minutes % 60:00}", title);
-        WorldWeather.Hour = GUI.HorizontalSlider(new Rect(x, y + 40f, 344, 22), hour, 0f, 24f);
-        GUI.Label(new Rect(x, y + 60f, 344, 24), "Midnight", small);
-        GUI.Label(new Rect(x + 154f, y + 60f, 60, 24), "Noon", small);
-        GUI.Label(new Rect(x + 283f, y + 60f, 70, 24), "Midnight", small);
-        y += 42f;
-        GUI.Label(new Rect(x, y + 52f, 344, 28), "Click, or press 1-7.  N or Esc closes.", small);
+        HudParts.Text(x, y + 17f, Words.Say("Time of day   ").Clock(WorldWeather.Hour), 24, HudParts.Ink, TextAnchor.MiddleLeft, true);
+
+        // Slide to change the time
+        var bar = new Rect(x, y + 40f, 344, 22);
+        var mouse = Mouse.current;
+        if (HudParts.Clicked(bar)) sliding = true;
+        if (mouse == null || !mouse.leftButton.isPressed) sliding = false;
+        if (sliding) WorldWeather.Hour = Mathf.Clamp01((HudParts.Pointer.x - bar.x) / bar.width) * 24f;
+        float at = bar.x + bar.width * Mathf.Clamp01(WorldWeather.Hour / 24f);
+        HudParts.Fill(bar.x, bar.center.y - 2f, bar.width, 4f, HudParts.Faint);
+        HudParts.Fill(bar.x, bar.center.y - 2f, at - bar.x, 4f, HudParts.Blue);
+        HudParts.Disc(new Vector2(at, bar.center.y), sliding ? 10f : 8f, HudParts.Ink);
+        HudParts.Text(x, y + 72f, "Midnight", 15, HudParts.Dim);
+        HudParts.Text(x + 172f, y + 72f, "Noon", 15, HudParts.Dim, TextAnchor.MiddleCenter);
+        HudParts.Text(x + 344f, y + 72f, "Midnight", 15, HudParts.Dim, TextAnchor.MiddleRight);
+        HudParts.Text(x, y + 108f, "Click, or press 1-7.  N or Esc closes.", 15, HudParts.Dim);
     }
 }

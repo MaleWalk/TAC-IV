@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 [DefaultExecutionOrder(112)]
 public class GrassRenderer : MonoBehaviour
 {
-    const int Near = 60000, Far = 90000, BladesNear = 6, BladesFar = 5;
+    const int Near = 60000, Far = 110000, BladesNear = 7, BladeVerts = 15, CardVerts = 12;
 
     public Camera cam;
     public Material material;
@@ -36,14 +36,15 @@ public class GrassRenderer : MonoBehaviour
 
     void Start()
     {
+        PlantTextures.Use();
         near = new ComputeBuffer(Near, 48, ComputeBufferType.Append);
         far = new ComputeBuffer(Far, 48, ComputeBufferType.Append);
-        nearArgs = Args(BladesNear * 9);
-        farArgs = Args(BladesFar * 3);
+        nearArgs = Args(BladesNear * BladeVerts);
+        farArgs = Args(CardVerts);
         nearProps = new MaterialPropertyBlock();
-        nearProps.SetBuffer("_Tufts", near); nearProps.SetInt("_BladeVerts", 9); nearProps.SetFloat("_Widen", 1f);
+        nearProps.SetBuffer("_Tufts", near); nearProps.SetFloat("_Cards", 0f);
         farProps = new MaterialPropertyBlock();
-        farProps.SetBuffer("_Tufts", far); farProps.SetInt("_BladeVerts", 3); farProps.SetFloat("_Widen", 2.6f);
+        farProps.SetBuffer("_Tufts", far); farProps.SetFloat("_Cards", 1f);
     }
 
     void OnDestroy() { near?.Release(); far?.Release(); nearArgs?.Release(); farArgs?.Release(); }
@@ -60,10 +61,10 @@ public class GrassRenderer : MonoBehaviour
         placer.SetBuffer(0, "_Far", far);
         placer.SetVectorArray("_Planes", planeVectors);
         placer.SetVector("_CamPos", c);
-        // Three rings, each twice as wide as the last
-        for (int r = 0; r < 3; r++)
+        // Four rings, each twice as wide as the last
+        for (int r = 0; r < 4; r++)
         {
-            float step = 0.25f * (1 << r);
+            float step = 0.125f * (1 << r);
             placer.SetVector("_Ring", new Vector4(step, step * 127f, r == 0 ? 1 : 0, density * (1f)));
             placer.Dispatch(0, 32, 32, 1);
         }

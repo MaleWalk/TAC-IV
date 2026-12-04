@@ -482,7 +482,19 @@ public class GunModel
     public static readonly float[][] Clicks = { new[] { 0.19f, 0.60f, 0.82f, 0.86f }, new[] { 0.13f, 0.29f, 0.58f, 0.73f, 0.90f, 0.94f }, new[] { 0.17f, 0.55f, 0.73f, 0.85f }, new[] { 0.47f, 0.67f, 0.88f } };
 
     // Smooth steps through a list of (time, value).
-    static Vector3 Path(float t, params (float t, Vector3 v)[] k)
+    // Keys along a path. One version for each number of keys: a list would leave garbage behind every frame.
+    static Vector3 Path(float t, (float, Vector3) a, (float, Vector3) b) { System.Span<(float t, Vector3 v)> k = stackalloc (float t, Vector3 v)[] { a, b }; return Along(t, k); }
+    static Vector3 Path(float t, (float, Vector3) a, (float, Vector3) b, (float, Vector3) c) { System.Span<(float t, Vector3 v)> k = stackalloc (float t, Vector3 v)[] { a, b, c }; return Along(t, k); }
+    static Vector3 Path(float t, (float, Vector3) a, (float, Vector3) b, (float, Vector3) c, (float, Vector3) d) { System.Span<(float t, Vector3 v)> k = stackalloc (float t, Vector3 v)[] { a, b, c, d }; return Along(t, k); }
+    static Vector3 Path(float t, (float, Vector3) a, (float, Vector3) b, (float, Vector3) c, (float, Vector3) d, (float, Vector3) e) { System.Span<(float t, Vector3 v)> k = stackalloc (float t, Vector3 v)[] { a, b, c, d, e }; return Along(t, k); }
+    static Vector3 Path(float t, (float, Vector3) a, (float, Vector3) b, (float, Vector3) c, (float, Vector3) d, (float, Vector3) e, (float, Vector3) f) { System.Span<(float t, Vector3 v)> k = stackalloc (float t, Vector3 v)[] { a, b, c, d, e, f }; return Along(t, k); }
+    static Vector3 Path(float t, (float, Vector3) a, (float, Vector3) b, (float, Vector3) c, (float, Vector3) d, (float, Vector3) e, (float, Vector3) f, (float, Vector3) g) { System.Span<(float t, Vector3 v)> k = stackalloc (float t, Vector3 v)[] { a, b, c, d, e, f, g }; return Along(t, k); }
+    static float Path(float t, (float, float) a, (float, float) b) { System.Span<(float t, float v)> k = stackalloc (float t, float v)[] { a, b }; return Along(t, k); }
+    static float Path(float t, (float, float) a, (float, float) b, (float, float) c) { System.Span<(float t, float v)> k = stackalloc (float t, float v)[] { a, b, c }; return Along(t, k); }
+    static float Path(float t, (float, float) a, (float, float) b, (float, float) c, (float, float) d) { System.Span<(float t, float v)> k = stackalloc (float t, float v)[] { a, b, c, d }; return Along(t, k); }
+    static float Path(float t, (float, float) a, (float, float) b, (float, float) c, (float, float) d, (float, float) e) { System.Span<(float t, float v)> k = stackalloc (float t, float v)[] { a, b, c, d, e }; return Along(t, k); }
+
+    static Vector3 Along(float t, System.ReadOnlySpan<(float t, Vector3 v)> k)
     {
         if (t <= k[0].t) return k[0].v;
         for (int i = 1; i < k.Length; i++)
@@ -494,7 +506,7 @@ public class GunModel
         return k[k.Length - 1].v;
     }
 
-    static float Path(float t, params (float t, float v)[] k)
+    static float Along(float t, System.ReadOnlySpan<(float t, float v)> k)
     {
         if (t <= k[0].t) return k[0].v;
         for (int i = 1; i < k.Length; i++)
@@ -519,7 +531,7 @@ public class GunModel
         // Parts that move with every shot
         if (kind == 0 && !busy) boltMove.z = 0f;
         if (kind == 1 && !busy) boltMove.z = -0.05f * Mathf.Clamp01(1f - sinceShot / 0.06f);
-        if (kind == 2 && !busy && rounds > 0)
+        if (kind == 2 && !busy && rounds > 0 && sinceShot < 1.1f)
         {
             // Work the bolt by hand: up, back, forward, down
             float s = sinceShot;
