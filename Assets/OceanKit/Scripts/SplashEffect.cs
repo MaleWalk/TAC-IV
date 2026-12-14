@@ -4,13 +4,14 @@ namespace OceanKit
 {
     // Something hits the water: a white column, thin jets falling back, mist rolling out, and foam and a ring wave on the
     // sea. Call SplashEffect.Spawn(where, size) from anywhere; size 1 is a big bomb (a column about 60 m high).
+    // Also the spray thrown off the bow of a fast boat: SplashEffect.BowSpray, which Boat calls by itself.
     public class SplashEffect : MonoBehaviour
     {
         [Tooltip("A material with the OceanKit/Spray shader.")]
         public Material spray;
 
         public static SplashEffect Instance { get; private set; }
-        ParticleSystem column, jets, mist;
+        ParticleSystem column, jets, mist, bow;
 
         void Awake()
         {
@@ -19,9 +20,10 @@ namespace OceanKit
             column = Make("Column", ParticleSystemRenderMode.Billboard, 0f, 1f, 0.3f);
             jets = Make("Jets", ParticleSystemRenderMode.Stretch, 0.03f, 1f, 0.05f);
             mist = Make("Mist", ParticleSystemRenderMode.Billboard, 0f, -0.01f, 0.6f);
+            bow = Make("Bow spray", ParticleSystemRenderMode.Stretch, 0f, 1f, 0.1f, 12f);        // thin streaks, 12 times as long as wide
         }
 
-        ParticleSystem Make(string name, ParticleSystemRenderMode mode, float stretch, float gravity, float drag)
+        ParticleSystem Make(string name, ParticleSystemRenderMode mode, float stretch, float gravity, float drag, float length = 1f)
         {
             var go = new GameObject(name);
             go.transform.SetParent(transform, false);
@@ -46,7 +48,7 @@ namespace OceanKit
             r.sharedMaterial = spray;
             r.renderMode = mode;
             r.velocityScale = stretch;
-            r.lengthScale = 1f;
+            r.lengthScale = length;
             r.sortMode = ParticleSystemSortMode.Distance;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             var sizeOverLife = ps.sizeOverLifetime;
@@ -109,6 +111,54 @@ namespace OceanKit
             }
             // Foam and the ring wave on the water
             if (SeaFoam.Instance) SeaFoam.Instance.Splash(at, 9f * k, 42f * k, 70f * Mathf.Sqrt(k));
+        }
+
+        // Spray thrown off a boat's bow, once: streaks of water in a sheet, and now and then a puff of mist or white water
+        // rolling over the bow wave. at: where the hull meets the water. thrown: how fast and which way the spray leaves the
+        // hull. carried: the speed it keeps from the boat. size: about 3 for a frigate at speed, 0.6 for a speedboat.
+        // water: height of the sea there. mist: the chance of a puff of mist. Boat calls this many times a second.
+        public static void BowSpray(Vector3 at, Vector3 thrown, Vector3 carried, float size, float water, float mist = 0.1f)
+        {
+            if (!Instance) Instance = new GameObject("Splash Effects").AddComponent<SplashEffect>();
+            Instance.Bow(at, thrown, carried, size, water, mist);
+        }
+
+        void Bow(Vector3 at, Vector3 thrown, Vector3 carried, float size, float water, float mistChance)
+        {
+            var cam = Ocean.Instance && Ocean.Instance.cam ? Ocean.Instance.cam : Camera.main;
+            if (cam && (at - cam.transform.position).sqrMagnitude > 4e6f) return;       // more than 2 km away: too small to see
+            float fast = thrown.magnitude;
+            var e = new ParticleSystem.EmitParams { applyShapeToPosition = false };
+            for (int i = 0; i < 10; i++)
+            {
+                Vector3 d = carried + thrown * Random.Range(0.5f, 1.2f) + Random.insideUnitSphere * (fast * 0.25f + 0.5f);
+                e.position = at + Random.insideUnitSphere * (0.4f * size);
+                e.velocity = d;
+                e.startSize = Random.Range(0.06f, 0.12f) * size;
+                e.startLifetime = Mathf.Max(0.4f, 2f * Mathf.Max(d.y, 0.5f) / 9.81f);      // about until it falls back
+                e.startColor = new Color(0.86f, 0.9f, 0.93f, 0.85f);
+                bow.Emit(e, 1);
+            }
+            float roll = Random.value;
+            if (roll < mistChance)
+            {
+                e.position = at;
+                e.velocity = (carried + thrown) * 0.5f + Vector3.up * 0.5f;
+                e.startSize = Random.Range(0.75f, 1.25f) * size;
+                e.startLifetime = Random.Range(1f, 1.8f);
+                e.startColor = new Color(0.9f, 0.93f, 0.95f, 0.26f);
+                mist.Emit(e, 1);
+            }
+            else if (roll < mistChance + 0.3f)
+            {
+                // White water rolling along the water
+                e.position = new Vector3(at.x, water + 0.15f * size, at.z);
+                e.velocity = new Vector3(carried.x + thrown.x, 0f, carried.z + thrown.z) * 0.3f;
+                e.startSize = Random.Range(0.55f, 0.95f) * size;
+                e.startLifetime = Random.Range(1f, 1.8f);
+                e.startColor = new Color(0.93f, 0.95f, 0.96f, 0.6f);
+                mist.Emit(e, 1);
+            }
         }
     }
 }

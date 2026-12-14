@@ -203,7 +203,9 @@ Shader "OceanKit/Ocean"
                 float lap = sin(depth * 2.2 + _WaveTime * 1.1 + noise * 2) * 0.5 + 0.5;
                 float shore = (1 - smoothstep(0.2, 2.2, depth + noise * 0.6)) * (0.45 + 0.4 * lap) * saturate(1 - dist / 12000);
                 float foam = FoamLace(xz, max(max(caps, shore), marks.r), pixel) * 0.95;
-                color = lerp(color, _FoamColor.rgb * light, foam);
+                // Foam is lit on the slopes of the small waves under it, so big white patches are not flat
+                float3 foamLight = sun * saturate(dot(n, sunDir) * 0.8 + sunDir.y * 0.2) * 0.45 + sky;
+                color = lerp(color, _FoamColor.rgb * foamLight, foam);
 
                 float alpha = saturate(max(max(1 - exp(-depth * 0.35), fresnel), foam));
                 alpha *= smoothstep(0.0, 0.25, depth);

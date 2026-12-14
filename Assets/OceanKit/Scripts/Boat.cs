@@ -2,7 +2,8 @@ using UnityEngine;
 
 namespace OceanKit
 {
-    // A simple boat: rides the waves, leaves a wake, and sails by itself (set throttle and rudder) or from your own code.
+    // A simple boat: rides the waves, leaves a wake, throws spray off its bow at speed, and sails by itself (set throttle
+    // and rudder) or from your own code.
     // Put it on your boat model; its pivot should be at the waterline, in the middle.
     public class Boat : MonoBehaviour, IWakeMaker
     {
@@ -12,8 +13,9 @@ namespace OceanKit
         [Tooltip("Degrees a second at full rudder and speed.")] public float turnRate = 6f;
         [Range(-1f, 1f)] public float throttle = 0.7f;
         [Range(-1f, 1f)] public float rudder = 0f;
+        [Tooltip("Spray thrown off the bow at speed (through SplashEffect).")] public bool bowSpray = true;
 
-        float speed, pitch, roll, heave;
+        float speed, pitch, roll, heave, spray;
 
         public float Length => length;
         public float Width => width;
@@ -44,6 +46,26 @@ namespace OceanKit
                 p.y = heave;
             }
             transform.SetPositionAndRotation(p, Quaternion.Euler(pitch, yaw, roll));
+            if (bowSpray && ocean && speed > 2f) BowSpray(p, ahead, right, dt);
+        }
+
+        // Spray at the bow: two sheets of water peel off where the bow meets the water and fall back beside it. More and
+        // higher when fast, very little below 8 knots. Small boats throw smaller sheets. p: the boat, on the water.
+        void BowSpray(Vector3 p, Vector3 ahead, Vector3 right, float dt)
+        {
+            float knots = speed * 1.944f, strong = Mathf.Clamp01((knots - 4f) / 20f), size = width / 14f, sc = Mathf.Sqrt(size);
+            spray += dt * strong * strong * 45f * sc;
+            while (spray >= 1f)
+            {
+                spray -= 1f;
+                float side = Random.value < 0.5f ? -1f : 1f, along = Random.Range(0.36f, 0.49f);
+                float outward = width * 0.5f * Mathf.Sqrt(Mathf.Clamp01((0.5f - along) / 0.3f));      // the bow gets narrower to the front
+                Vector3 at = p + ahead * (length * along) + right * (side * outward);
+                at.y = p.y + 0.3f;
+                float up = (1.5f + 5f * strong) * sc * Random.Range(0.7f, 1.2f);
+                Vector3 thrown = right * (side * (2f + 5f * strong) * sc) + Vector3.up * up;
+                SplashEffect.BowSpray(at, thrown, ahead * (speed * 0.6f), Mathf.Lerp(1.2f, 3.2f, strong) * size, p.y);
+            }
         }
 
         // A plain hull with a cabin, for the demo or until you have a model. Sizes in metres; the waterline is at 0.
