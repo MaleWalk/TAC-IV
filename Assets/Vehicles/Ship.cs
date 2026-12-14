@@ -137,29 +137,38 @@ public class Ship : Vehicle, IWakeMaker
         Spring(ref roll, ref rollSpeed, wantRoll, pace * 1.2f, dt);
 
         here.y = water + lift;
-        Splashes(here, ahead, right, before, top, river, dt);
+        Splashes(here, ahead, right, before, river, dt);
         transform.SetPositionAndRotation(here, Quaternion.Euler(0, heading, 0) * Quaternion.Euler(pitch, 0, roll));
         Velocity = move / dt;
         DistanceTravelled += move.magnitude;
     }
 
-    // Spray at the bow: more when fast, and when the bow comes down onto a wave. A big splash when it runs aground.
-    void Splashes(Vector3 here, Vector3 ahead, Vector3 right, float before, float top, bool river, float dt)
+    // Spray at the bow: two sheets of water peel off the stem and fall back beside it, more and higher when fast, and a
+    // burst when the bow comes down onto a wave. A big splash when it runs aground.
+    void Splashes(Vector3 here, Vector3 ahead, Vector3 right, float before, bool river, float dt)
     {
         var guns = Guns.Instance;
         if (!guns) return;
         Vector3 bow = here + ahead * (length * 0.47f) + Vector3.up * 0.5f;
-        float fast = Mathf.Clamp01(Mathf.Abs(speed) / top), size = width / 14f;
-        if (!river && !Aground && Mathf.Abs(speed) > 2f)
+        float size = width / 14f;
+        if (!Aground && speed > 2f)
         {
-            float slam = Mathf.Clamp01(pitchSpeed * 0.35f - 0.2f);
-            spray += dt * (fast * 5f + slam * 25f);
+            float slam = river ? 0f : Mathf.Clamp01(pitchSpeed * 0.35f - 0.2f), knots = speed * MsToKnots;
+            float strong = Mathf.Clamp01((knots - 4f) / 20f);                                     // little spray when slow
+            float sc = Mathf.Sqrt(size);                                                          // small boats throw smaller sheets
+            spray += dt * (strong * strong * 45f + slam * 40f) * sc * (river ? 0.5f : 1f);
+            float sea = water + lift;
             while (spray >= 1f)
             {
                 spray -= 1f;
-                float side = UnityEngine.Random.value < 0.5f ? -1f : 1f;
-                guns.Spray(bow + right * (side * width * 0.25f), right * (side * (2f + 4f * fast)) + Vector3.up * (2f + 4f * fast + 8f * slam) + ahead * (speed * 0.5f),
-                    Mathf.Lerp(1f, 3f, fast) * size);
+                float side = UnityEngine.Random.value < 0.5f ? -1f : 1f, along = UnityEngine.Random.Range(0.36f, 0.49f);
+                // Where the hull meets the water, on the first part of the bow
+                float outward = width * 0.5f * Mathf.Sqrt(Mathf.Clamp01((0.5f - along) / 0.3f));
+                Vector3 at = here + ahead * (length * along) + right * (side * outward);
+                at.y = sea + 0.3f;
+                float up = (1.5f + 5f * strong + 7f * slam) * sc * UnityEngine.Random.Range(0.7f, 1.2f);
+                Vector3 v = right * (side * (2f + 5f * strong + 3f * slam) * sc) + Vector3.up * up;
+                guns.BowSpray(at, v, ahead * (speed * 0.6f), Mathf.Lerp(1.2f, 3.2f, strong) * (1f + 0.5f * slam) * size, sea, 0.1f + 0.5f * slam);
             }
         }
         if (Aground && !wasAground && Mathf.Abs(before) > 1.5f)

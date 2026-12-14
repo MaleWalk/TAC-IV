@@ -261,7 +261,8 @@ public class Guns : MonoBehaviour
         return t.GroundHeight(p) < level - 0.4f && p.y < level + above;
     }
 
-    static readonly Color Water = new Color(0.86f, 0.9f, 0.93f, 0.85f), Mist = new Color(0.9f, 0.93f, 0.95f, 0.42f), Column = new Color(0.9f, 0.93f, 0.95f, 0.6f);
+    static readonly Color Water = new Color(0.86f, 0.9f, 0.93f, 0.85f), Mist = new Color(0.9f, 0.93f, 0.95f, 0.42f), Column = new Color(0.9f, 0.93f, 0.95f, 0.6f),
+        Foam = new Color(0.93f, 0.95f, 0.96f, 0.6f), BowMist = new Color(0.9f, 0.93f, 0.95f, 0.26f);
 
     // A bomb or shell in the water: a white column thrown up, water falling back, mist rolling out along the water,
     // and foam left behind.
@@ -329,6 +330,26 @@ public class Guns : MonoBehaviour
             Streak(p, d, Mathf.Max(0.3f, 2f * Mathf.Max(d.y, 0.5f) / 9.81f), 0.07f * size, 0.45f * size, 0f, 9.81f, Water, d.normalized, p.y - 0.6f);
         }
         Add(p, v * 0.4f, UnityEngine.Random.Range(0.8f, 1.6f), 0.3f * size, 1.6f * size, 0f, Mist, 0f, 1.2f, p.y - 0.6f);
+    }
+
+    // Spray thrown off a ship's bow: drops in a sheet, mist blown back along the hull, and white water rolling over
+    // the bow wave. v: how the spray is thrown, carry: the speed it has from the ship. water = height of the sea there.
+    // mist: the chance of a puff of mist, highest when the bow slams.
+    public void BowSpray(Vector3 p, Vector3 v, Vector3 carry, float size, float water, float mist)
+    {
+        if ((p - cam.transform.position).sqrMagnitude > 4e6f) return;      // too far away to see
+        float fast = v.magnitude;
+        for (int i = 0; i < 10; i++)
+        {
+            Vector3 d = carry + v * UnityEngine.Random.Range(0.5f, 1.2f) + UnityEngine.Random.insideUnitSphere * (fast * 0.25f + 0.5f);
+            Streak(p + UnityEngine.Random.insideUnitSphere * (0.4f * size), d, Mathf.Max(0.4f, 2f * Mathf.Max(d.y, 0.5f) / 9.81f), UnityEngine.Random.Range(0.06f, 0.12f) * size,
+                UnityEngine.Random.Range(0.8f, 1.8f) * size, 0f, 9.81f, Water, d.normalized, water - 0.3f);
+        }
+        float roll = UnityEngine.Random.value;
+        if (roll < mist)
+            Add(p, (carry + v) * 0.5f + Vector3.up * 0.5f, UnityEngine.Random.Range(1f, 1.8f), 0.3f * size, UnityEngine.Random.Range(1.2f, 2f) * size, 0f, BowMist, 0f, 1.1f, water - 0.4f);
+        else if (roll < mist + 0.3f)
+            Add(new Vector3(p.x, water + 0.15f * size, p.z), new Vector3(carry.x + v.x, 0f, carry.z + v.z) * 0.3f, UnityEngine.Random.Range(1f, 1.8f), 0.4f * size, UnityEngine.Random.Range(0.9f, 1.5f) * size, 0f, Foam, 0f, 1.6f, water - 0.2f);
     }
 
     // A bomb: flash, dirt thrown high, a ring of dust along the ground and smoke that stays for a while.

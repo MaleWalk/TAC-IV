@@ -155,7 +155,9 @@ Shader "Custom/Ocean"
                 float lap = sin(depth * 2.2 + _WaveTime * 1.1 + noise * 2) * 0.5 + 0.5;
                 float shore = (1 - smoothstep(0.2, 2.2, depth + noise * 0.6)) * (0.45 + 0.4 * lap) * saturate(1 - dist / 12000);
                 float foam = FoamLace(xz, max(max(caps, shore), marks.r), pixel) * 0.95;
-                color = lerp(color, SRGB(0.92, 0.95, 0.96) * light, foam);
+                // Foam is lit on the slopes of the small waves under it, so big white patches are not flat
+                float3 foamLight = sun * saturate(dot(n, _SunDirection.xyz) * 0.8 + _SunDirection.y * 0.2) * 0.45 + _AmbientTop.rgb;
+                color = lerp(color, SRGB(0.92, 0.95, 0.96) * foamLight, foam);
 
                 float alpha = saturate(max(max(1 - exp(-depth * (_CoverRules.x > 0 ? 0.6 : 0.35)), fresnel), foam));
                 alpha *= smoothstep(0.0, 0.25, depth);
