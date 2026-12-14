@@ -328,10 +328,10 @@ public class Destruction : MonoBehaviour
         Vector3 mid = Middle(g), to = from - mid; to.y = 0f;
         Vector3 way = to.normalized * UnityEngine.Random.Range(0.02f, 0.09f);                        // tips a little towards the hit
         g.lean = new Vector2(way.x, way.z);
-        if (Guns.Instance)
+        if (WorldHooks.Sound != null)
         {
-            Guns.Instance.Sound(6, mid, 1f);
-            if (g.height > 40f) Guns.Instance.Sound(6, mid + Vector3.up * 10f, 0.8f);
+            WorldHooks.Sound(6, mid, 1f);
+            if (g.height > 40f) WorldHooks.Sound(6, mid + Vector3.up * 10f, 0.8f);
         }
         dirty = true;
     }
@@ -342,7 +342,7 @@ public class Destruction : MonoBehaviour
 
     void Dust(Group g, float dt)
     {
-        if (!Guns.Instance) return;
+        if (WorldHooks.Cloud == null) return;
         Building b = g.main.was;
         Vector3 mid = Middle(g);
         Vector3 ax = new Vector3(b.axis.x, 0, b.axis.y), side = new Vector3(b.axis.y, 0, -b.axis.x);
@@ -355,7 +355,7 @@ public class Destruction : MonoBehaviour
             Vector3 way = x ? side * s : ax * s, at = mid + (x ? side * (s * b.half.x) + ax * (a * b.half.y) : ax * (s * b.half.y) + side * (a * b.half.x));
             at.y += UnityEngine.Random.value < 0.3f ? UnityEngine.Random.Range(0f, Mathf.Max(g.height - Drop(g), 1f)) : UnityEngine.Random.Range(0f, 2f);
             float size = Mathf.Clamp(wide * 0.35f + g.height * 0.05f, 2f, 28f);
-            Guns.Instance.Cloud(at, way * (UnityEngine.Random.Range(1f, 3f) * Mathf.Sqrt(size)) + Vector3.up * UnityEngine.Random.Range(0.3f, 2.5f), UnityEngine.Random.Range(3f, 8f), size * 0.4f, size * UnityEngine.Random.Range(1f, 1.7f), new Color(0.50f, 0.47f, 0.43f, 0.5f));
+            WorldHooks.Cloud(at, way * (UnityEngine.Random.Range(1f, 3f) * Mathf.Sqrt(size)) + Vector3.up * UnityEngine.Random.Range(0.3f, 2.5f), UnityEngine.Random.Range(3f, 8f), size * 0.4f, size * UnityEngine.Random.Range(1f, 1.7f), new Color(0.50f, 0.47f, 0.43f, 0.5f));
             if (bits.Count < MaxBits && UnityEngine.Random.value < 0.35f)
                 bits.Add(new Bit { p = at, v = way * UnityEngine.Random.Range(1f, 9f) + UnityEngine.Random.insideUnitSphere * 2f + Vector3.up * UnityEngine.Random.Range(0f, 5f), size = UnityEngine.Random.Range(0.12f, 0.6f), yaw = UnityEngine.Random.value * 6.28f, spin = UnityEngine.Random.Range(-7f, 7f), until = Time.time + UnityEngine.Random.Range(25f, 45f) });
         }
@@ -378,15 +378,9 @@ public class Destruction : MonoBehaviour
             w.marks.Clear();
         }
         // Anyone too close
-        foreach (var s in Battle.Soldiers)
-        {
-            if (!s || s.Dead) continue;
-            float h = Crush(main.was, s.Chest, reach);
-            if (h > 0f) s.Hurt(h, 0, this, (s.Chest - Middle(g)).normalized);
-        }
-        var sel = VehicleSelect.Instance;
-        if (sel && sel.Current && !sel.IsOpen) { float h = Crush(main.was, sel.Current.AimAt, reach); if (h > 0f) sel.Current.Hurt(h, 0); }
-        if (Guns.Instance) Guns.Instance.Sound(3, Middle(g), 1f);
+        var was = main.was;
+        WorldHooks.Crushed?.Invoke(p => Crush(was, p, reach), Middle(g), this);
+        WorldHooks.Sound?.Invoke(3, Middle(g), 1f);
     }
 
     static float Crush(in Building b, Vector3 p, float reach)
@@ -434,10 +428,10 @@ public class Destruction : MonoBehaviour
         {
             var s = smokes[i];
             if (Time.time > s.until) { smokes.RemoveAt(i); continue; }
-            if (Time.time < s.next || !Guns.Instance) continue;
+            if (Time.time < s.next || WorldHooks.Cloud == null) continue;
             s.next = Time.time + 0.25f;
             smokes[i] = s;
-            Guns.Instance.Cloud(FloatingOrigin.Instance.ToLocal(s.at), Vector3.up * 1.6f + UnityEngine.Random.insideUnitSphere * 0.5f, 4f, s.size * 0.25f, s.size * 1.8f, new Color(0.08f, 0.08f, 0.08f, 0.3f));
+            WorldHooks.Cloud(FloatingOrigin.Instance.ToLocal(s.at), Vector3.up * 1.6f + UnityEngine.Random.insideUnitSphere * 0.5f, 4f, s.size * 0.25f, s.size * 1.8f, new Color(0.08f, 0.08f, 0.08f, 0.3f));
         }
     }
 

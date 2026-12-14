@@ -74,6 +74,7 @@ public class TerrainTileStreamer : IDisposable
         }
         foreach (var kv in pending) { Upload(kv.Key, kv.Value, true); kv.Value.data.Dispose(); kv.Value.cover.Dispose(); }
         pending.Clear();
+        Publish();          // so scripts that run before the terrain in the first frame (towns) already have it
     }
 
     void StartJob(int k, int x, int z)

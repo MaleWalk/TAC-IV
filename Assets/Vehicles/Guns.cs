@@ -116,6 +116,8 @@ public class Guns : MonoBehaviour
     void Awake()
     {
         Instance = this;
+        WorldHooks.Sound = Sound;
+        WorldHooks.Cloud = Cloud;
         buffer = new ComputeBuffer(MostFx, 64);
         props = new MaterialPropertyBlock();
         props.SetBuffer("_Effects", buffer);
@@ -132,6 +134,7 @@ public class Guns : MonoBehaviour
 
     void OnDestroy()
     {
+        if (Instance == this) { WorldHooks.Sound = null; WorldHooks.Cloud = null; }
         FloatingOrigin.Shifted -= Shift;
         buffer?.Release();
         foreach (var c in clips) Destroy(c);

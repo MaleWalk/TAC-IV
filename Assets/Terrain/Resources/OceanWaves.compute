@@ -1,0 +1,170 @@
+// Small sea waves made with an FFT (Tessendorf): thousands of waves in two textures that repeat, one 64 m and one 8 m wide.
+// Both sizes fit whole times into 4096 m, so nothing jumps when the origin moves. The 12 biggest waves are not in here:
+// Ocean.shader adds them one by one, and ships float on them.
+//
+// Init     : random start for every wave (only when the wind turns)
+// Animate  : moves every wave on for this time, and packs 8 wave fields into 4 complex numbers
+// Rows/Cols: the inverse FFT, a whole row or column of 256 in one thread group
+// Assemble : height, sideways push, slopes and foam into the textures the shader reads
+#pragma kernel Init
+#pragma kernel Animate
+#pragma kernel Rows
+#pragma kernel Cols
+#pragma kernel Assemble
+
+#define N 256
+#define LOG_N 8
+#define PI 3.14159265
+
+RWTexture2D<float4> _H0;          // h0(k), conj h0(-k)
+RWTexture2D<float4> _Buf0, _Buf1; // two complex numbers each
+RWTexture2D<float4> _Displace;    // sideways x, up, sideways z, foam that stays a while
+RWTexture2D<float4> _Slopes;      // slope x, slope z, slope x² + slope z², crest (how pointed the water is here)
+
+float4 _Cascade;   // size in metres, shortest wave, longest wave, seed
+float4 _Wind;      // direction x, z, strength (C of the spectrum), how much short waves ignore the wind
+float4 _Frame;     // time, roughness, foam fade per frame, choppiness
+float _Taper;      // the longest waves fade in up to this size; 0 = no fading
+
+uint Hash(uint3 v)
+{
+    uint h = v.x * 374761393u + v.y * 668265263u + v.z * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+float Random(uint3 v) { return (Hash(v) & 0xFFFFFF) / 16777216.0 + 0.5 / 16777216.0; }
+
+float2 Wave(int2 n)       // index of the wave, -N/2 .. N/2 - 1 in each direction
+{
+    return n * (2 * PI / _Cascade.x);
+}
+
+float2 StartOf(int2 n)
+{
+    float2 k = Wave(n);
+    float kl = length(k);
+    if (kl < 1e-6) return 0;
+    float wavelength = 2 * PI / kl;
+    if (wavelength < _Cascade.y || wavelength >= _Cascade.z) return 0;
+    // Saturation range: every doubling of size adds the same slope, like on the real sea. Long waves fade in gently.
+    float p = _Wind.z / (kl * kl * kl * kl);
+    if (_Taper > 0) p *= exp(-pow(kl * _Taper / (2 * PI), -2.0) * 0.6);
+    // Most waves go with the wind; short ones go all ways
+    float c = dot(k / kl, _Wind.xy);
+    float along = c > 0 ? c * c / (PI / 2) : c * c * 0.06 / (PI / 2);
+    float all = saturate(log2(max(kl, 1e-3) / 0.25) / 7) * _Wind.w;
+    p *= lerp(along, 1 / (2 * PI), all);
+    float dk = 2 * PI / _Cascade.x;
+    float a = sqrt(p * dk * dk / 4);
+    uint3 seed = uint3(n + 4096, (uint)_Cascade.w);
+    float u1 = Random(seed), u2 = Random(seed + uint3(0, 0, 7919u));
+    float r = sqrt(-2 * log(u1));
+    return a * r * float2(cos(2 * PI * u2), sin(2 * PI * u2));
+}
+
+int2 Signed(uint2 id) { return int2(id.x < N / 2 ? (int)id.x : (int)id.x - N, id.y < N / 2 ? (int)id.y : (int)id.y - N); }
+
+[numthreads(8, 8, 1)]
+void Init(uint3 id : SV_DispatchThreadID)
+{
+    int2 n = Signed(id.xy);
+    float2 a = StartOf(n), b = StartOf(-n);
+    _H0[id.xy] = float4(a, b.x, -b.y);
+}
+
+float2 Mul(float2 a, float2 b) { return float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+float2 TimesI(float2 a) { return float2(-a.y, a.x); }
+
+[numthreads(8, 8, 1)]
+void Animate(uint3 id : SV_DispatchThreadID)
+{
+    int2 n = Signed(id.xy);
+    float2 k = Wave(n);
+    float kl = length(k);
+    float4 s = _H0[id.xy];
+    float w = sqrt(9.81 * kl);
+    // Whole turns only, so time stays exact after hours of play
+    float phase = frac(w * _Frame.x / (2 * PI)) * 2 * PI;
+    float2 e = float2(cos(phase), sin(phase));
+    float2 h = Mul(s.xy, e) + Mul(s.zw, float2(e.x, -e.y));
+    float2 u = kl > 1e-6 ? k / kl : 0;
+    // Every field is the height times something: i kx / k is the sideways push, i kx the slope, -kx kx / k how it bends
+    float2 dx = TimesI(h * u.x), dz = TimesI(h * u.y);
+    float2 sx = TimesI(h * k.x), sz = TimesI(h * k.y);
+    float2 dxx = -h * k.x * u.x, dzz = -h * k.y * u.y, dxz = -h * k.x * u.y;
+    // Two real fields fit in one complex number: a + i b
+    _Buf0[id.xy] = float4(h + TimesI(dx), dz + TimesI(sx));
+    _Buf1[id.xy] = float4(sz + TimesI(dxx), dzz + TimesI(dxz));
+}
+
+groupshared float4 sharedA[N], sharedB[N];
+
+void Transform(uint t)
+{
+    for (uint size = 2; size <= N; size <<= 1)
+    {
+        GroupMemoryBarrierWithGroupSync();
+        float4 a0 = 0, a1 = 0, b0 = 0, b1 = 0;
+        uint i0 = 0, i1 = 0;
+        if (t < N / 2)
+        {
+            uint halfSize = size >> 1, j = t % halfSize;
+            i0 = (t / halfSize) * size + j;
+            i1 = i0 + halfSize;
+            float angle = 2 * PI * j / size;              // + for the inverse transform
+            float2 w = float2(cos(angle), sin(angle));
+            float4 a = sharedA[i0], b = sharedA[i1];
+            float4 bw = float4(Mul(b.xy, w), Mul(b.zw, w));
+            a0 = a + bw; a1 = a - bw;
+            a = sharedB[i0]; b = sharedB[i1];
+            bw = float4(Mul(b.xy, w), Mul(b.zw, w));
+            b0 = a + bw; b1 = a - bw;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (t < N / 2)
+        {
+            sharedA[i0] = a0; sharedA[i1] = a1;
+            sharedB[i0] = b0; sharedB[i1] = b1;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+}
+
+[numthreads(N, 1, 1)]
+void Rows(uint3 g : SV_GroupID, uint t : SV_GroupIndex)
+{
+    uint r = reversebits(t) >> (32 - LOG_N);
+    sharedA[r] = _Buf0[uint2(t, g.x)];
+    sharedB[r] = _Buf1[uint2(t, g.x)];
+    Transform(t);
+    _Buf0[uint2(t, g.x)] = sharedA[t];
+    _Buf1[uint2(t, g.x)] = sharedB[t];
+}
+
+[numthreads(N, 1, 1)]
+void Cols(uint3 g : SV_GroupID, uint t : SV_GroupIndex)
+{
+    uint r = reversebits(t) >> (32 - LOG_N);
+    sharedA[r] = _Buf0[uint2(g.x, t)];
+    sharedB[r] = _Buf1[uint2(g.x, t)];
+    Transform(t);
+    _Buf0[uint2(g.x, t)] = sharedA[t];
+    _Buf1[uint2(g.x, t)] = sharedB[t];
+}
+
+[numthreads(8, 8, 1)]
+void Assemble(uint3 id : SV_DispatchThreadID)
+{
+    float4 a = _Buf0[id.xy] * _Frame.y, b = _Buf1[id.xy] * _Frame.y;      // h, dx, dz, sx | sz, dxx, dzz, dxz
+    float lambda = _Frame.w;
+    float dxx = lambda * b.y, dzz = lambda * b.z, dxz = lambda * b.w;
+    // Pushed sideways, the water bunches up at the tops: there the slope is steeper
+    float2 slope = float2(a.w / max(1 + dxx, 0.35), b.x / max(1 + dzz, 0.35));
+    float crest = -(b.y + b.z);
+    float jacobian = (1 + dxx) * (1 + dzz) - dxz * dxz;
+    // Foam where the water folds over; it stays a few seconds as the wave moves on
+    float breaking = smoothstep(0.05, 0.22, crest) * smoothstep(1.0, 0.75, jacobian);
+    float foam = max(_Displace[id.xy].w * _Frame.z, breaking);
+    _Displace[id.xy] = float4(lambda * a.y, a.x, lambda * a.z, foam);
+    _Slopes[id.xy] = float4(slope, dot(slope, slope), crest);
+}

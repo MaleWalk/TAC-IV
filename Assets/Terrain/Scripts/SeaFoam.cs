@@ -5,7 +5,8 @@ using UnityEngine.Rendering;
 
 // White water left on the sea and on rivers: the wake and the bow waves behind ships, and rings of foam where bombs and
 // shells hit the water. Every frame the marks are drawn from above into a map around the camera, which the water shaders
-// read (_FoamMarks: r = foam, g = stirred-up water, which stays longer than the foam).
+// read (_FoamMarks: r = foam, g = stirred-up water, which stays longer than the foam, b = how high the water is lifted by
+// the bow waves and by the rings that run out from blasts). On rivers the marks drift away with the current.
 [DefaultExecutionOrder(106)]
 public class SeaFoam : MonoBehaviour
 {
@@ -13,11 +14,16 @@ public class SeaFoam : MonoBehaviour
 
     const int MapSize = 1024, Most = 12288, MostRings = 300, MostPoints = 600;
     const float WakeLife = 150f, Kelvin = 0.354f;          // tan 19.5°: how far bow waves move out to the side, per metre sailed
+    public const float Lift = 3f;                          // metres for b = 1 in the map
 
-    struct Piece { public Vector2 a, b; public float wa, wb, fa, fb, ra, rb, round, pad; }    // 48 bytes, as in SeaFoamMarks.shader
-    struct Ring { public Vector3 at; public float born, from, to, life, foam; }
-    struct Point { public Vector3 stern, bow, side; public float born, speed; }
-    class Trail { public Ship ship; public float width; public readonly List<Point> points = new List<Point>(); }
+    struct Piece { public Vector2 a, b; public float wa, wb, fa, fb, ra, rb, round, lift; }   // 48 bytes, as in SeaFoamMarks.shader
+    struct Ring { public Vector3 at; public Vector2 drift; public float born, from, to, life, foam; }
+    struct Point { public Vector3 stern, bow, side; public Vector2 drift; public float born, speed; }
+    class Trail { public IWakeMaker ship; public float width; public readonly List<Point> points = new List<Point>(); }
+
+    // Boats that leave a wake. Ships add themselves when they are switched on.
+    public static readonly List<IWakeMaker> Boats = new List<IWakeMaker>();
+    static bool Alive(IWakeMaker b) => b is Object o && o && b.isActiveAndEnabled;
 
     readonly List<Ring> rings = new List<Ring>();
     readonly List<Trail> trails = new List<Trail>();
@@ -38,7 +44,7 @@ public class SeaFoam : MonoBehaviour
         Instance = this;
         pieces = new Piece[Most];
         buffer = new ComputeBuffer(Most, 48);
-        map = new RenderTexture(MapSize, MapSize, 0, GraphicsFormat.R8G8_UNorm) { name = "Sea foam marks", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        map = new RenderTexture(MapSize, MapSize, 0, GraphicsFormat.R8G8B8A8_UNorm) { name = "Sea foam marks", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
         map.Create();
         material = new Material(Resources.Load<Shader>("SeaFoamMarks"));
         props = new MaterialPropertyBlock();
@@ -74,17 +80,40 @@ public class SeaFoam : MonoBehaviour
     public void Splash(Vector3 at, float from, float to, float life, float foam = 1f)
     {
         if (rings.Count >= MostRings) rings.RemoveAt(0);
-        rings.Add(new Ring { at = at, born = Time.time, from = from, to = to, life = life, foam = foam });
+        rings.Add(new Ring { at = at, drift = Current(at), born = Time.time, from = from, to = to, life = life, foam = foam });
+    }
+
+    static Vector2 Current(Vector3 at) => CDLODTerrain.Instance ? CDLODTerrain.Instance.Current(at) : Vector2.zero;
+
+    // Marks on a river float away downstream
+    void Drift(float dt)
+    {
+        for (int i = 0; i < rings.Count; i++)
+        {
+            var r = rings[i];
+            if (r.drift == Vector2.zero) continue;
+            r.at += new Vector3(r.drift.x, 0f, r.drift.y) * dt;
+            rings[i] = r;
+        }
+        foreach (var t in trails)
+            for (int i = 0; i < t.points.Count; i++)
+            {
+                var p = t.points[i];
+                if (p.drift == Vector2.zero) continue;
+                var d = new Vector3(p.drift.x, 0f, p.drift.y) * dt;
+                p.stern += d; p.bow += d;
+                t.points[i] = p;
+            }
     }
 
     void LateUpdate()
     {
         float now = Time.time;
         count = 0;
-        var sel = VehicleSelect.Instance;
-        if (sel)
-            foreach (var v in sel.vehicles)
-                if (v is Ship s && s.isActiveAndEnabled) Follow(s, now);
+        Drift(Time.deltaTime);
+        for (int i = Boats.Count - 1; i >= 0; i--)
+            if (Alive(Boats[i])) Follow(Boats[i], now);
+            else if (!(Boats[i] is Object o && o)) Boats.RemoveAt(i);
         for (int i = trails.Count - 1; i >= 0; i--)
             if (!Draw(trails[i], now)) trails.RemoveAt(i);
         for (int i = rings.Count - 1; i >= 0; i--)
@@ -96,18 +125,23 @@ public class SeaFoam : MonoBehaviour
             float radius = r.to - (r.to - r.from) * Mathf.Exp(-age / 3f);
             float foam = r.foam * Mathf.Exp(-age / (r.life * 0.3f)) * Mathf.Clamp01(age * 3f + 0.2f);
             float rough = Mathf.Clamp01(1.3f * Mathf.Exp(-age / (r.life * 0.5f))) * Mathf.Clamp01(r.foam * 1.5f);
+            // A ring wave runs out from the blast, faster than the foam spreads, and flattens as it grows
+            float reach = Mathf.Max(radius, r.from + age * Mathf.Sqrt(r.to) * 1.6f);
+            float wave = Mathf.Min(r.to * 0.04f, 1.4f) * Mathf.Clamp01(r.foam) * Mathf.Sqrt(r.to / reach) * Mathf.Exp(-age / 20f) / Lift * Mathf.Clamp01(age * 4f);
             pieces[count++] = new Piece { a = new Vector2(r.at.x, r.at.z), wa = radius, fa = foam, ra = rough, round = 1f };
+            wave = Mathf.Min(wave, 0.5f) * Mathf.Clamp01(r.to / 6f);
+            if (wave > 0.004f && count < Most) pieces[count++] = new Piece { a = new Vector2(r.at.x, r.at.z), wa = reach, round = 2f, lift = wave };
         }
         Render();
     }
 
     // A new point of the wake every few metres a ship sails.
-    void Follow(Ship s, float now)
+    void Follow(IWakeMaker s, float now)
     {
         Trail t = null;
         foreach (var x in trails) if (x.ship == s) { t = x; break; }
         if (t == null) { t = new Trail { ship = s }; trails.Add(t); }
-        t.width = s.width;
+        t.width = s.Width;
         float speed = Mathf.Abs(s.SpeedNow);
         if (speed < 0.8f || s.Aground) return;
         var p = Here(s, now, speed);
@@ -115,21 +149,21 @@ public class SeaFoam : MonoBehaviour
         if (n > 0)
         {
             var last = t.points[n - 1];
-            float gap = Mathf.Clamp(s.width * 0.4f, 2f, 8f);
+            float gap = Mathf.Clamp(s.Width * 0.4f, 2f, 8f);
             if ((last.stern - p.stern).sqrMagnitude < gap * gap && now - last.born < 1.5f) return;
         }
         if (n >= MostPoints) t.points.RemoveAt(0);
         t.points.Add(p);
     }
 
-    static Point Here(Ship s, float now, float speed)
+    static Point Here(IWakeMaker s, float now, float speed)
     {
         var tr = s.transform;
         Vector3 ahead = tr.forward;
         ahead.y = 0f;
         ahead.Normalize();
         Vector3 at = tr.position;
-        return new Point { stern = at - ahead * (s.length * 0.46f), bow = at + ahead * (s.length * 0.45f), side = new Vector3(ahead.z, 0f, -ahead.x), born = now, speed = speed };
+        return new Point { stern = at - ahead * (s.Length * 0.46f), bow = at + ahead * (s.Length * 0.45f), side = new Vector3(ahead.z, 0f, -ahead.x), drift = Current(at), born = now, speed = speed };
     }
 
     // The pieces of one ship's wake. False when nothing is left of it.
@@ -139,7 +173,7 @@ public class SeaFoam : MonoBehaviour
         int old = 0;
         while (old < pts.Count && now - pts[old].born > WakeLife) old++;
         if (old > 0) pts.RemoveRange(0, old);
-        bool there = t.ship && t.ship.isActiveAndEnabled;
+        bool there = Alive(t.ship);
         bool moving = there && Mathf.Abs(t.ship.SpeedNow) > 0.8f && !t.ship.Aground;
         if (pts.Count == 0) return there;
         var prev = pts[0];
@@ -173,10 +207,15 @@ public class SeaFoam : MonoBehaviour
             {
                 a = Flat(u), b = Flat(v), wa = 1.5f + width * 0.12f + a0 * 0.25f, wb = 1.5f + width * 0.12f + a1 * 0.25f,
                 fa = k0 * 0.55f * Mathf.Exp(-a0 / 4f), fb = k1 * 0.55f * Mathf.Exp(-a1 / 4f),
-                ra = k0 * 0.35f * Mathf.Exp(-a0 / 10f), rb = k1 * 0.35f * Mathf.Exp(-a1 / 10f)
+                ra = k0 * 0.35f * Mathf.Exp(-a0 / 10f), rb = k1 * 0.35f * Mathf.Exp(-a1 / 10f),
+                lift = BowWave(width, p.speed, a0)    // the same height along this piece; the newer end is close enough
             };
         }
     }
+
+    // How high the bow wave is, as a share of Lift: bigger for wide, fast ships, lower as it spreads out
+    static float BowWave(float width, float speed, float age) =>
+        Mathf.Min(0.16f * width * Mathf.Clamp01(speed / 9f) * Mathf.Clamp01(speed / 9f), 2.2f) * Mathf.Exp(-age / 14f) / Lift;
 
     static float Behind(float width, float age) => width * Mathf.Min(0.4f + age * 0.03f, 2.2f);
     static Vector2 Flat(Vector3 p) => new Vector2(p.x, p.z);

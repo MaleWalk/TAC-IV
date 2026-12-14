@@ -24,6 +24,19 @@ public class VehicleSelect : MonoBehaviour
     {
         Instance = this;
         foreach (var v in vehicles) v.gameObject.SetActive(false);
+        // What the world needs to know about the player, and who gets hurt when a building falls
+        WorldHooks.Player = () => Current ? Current.transform : null;
+        WorldHooks.PlayerVelocity = () => Current ? Current.Velocity : Vector3.zero;
+        WorldHooks.Crushed = (hurt, middle, by) =>
+        {
+            foreach (var s in Battle.Soldiers)
+            {
+                if (!s || s.Dead) continue;
+                float h = hurt(s.Chest);
+                if (h > 0f) s.Hurt(h, 0, by, (s.Chest - middle).normalized);
+            }
+            if (Current && !IsOpen) { float h = hurt(Current.AimAt); if (h > 0f) Current.Hurt(h, 0); }
+        };
     }
 
     void Start()
@@ -39,6 +52,7 @@ public class VehicleSelect : MonoBehaviour
 
     void OnDestroy()
     {
+        if (Instance == this) { WorldHooks.Player = null; WorldHooks.PlayerVelocity = null; WorldHooks.Crushed = null; }
         Time.timeScale = 1f;
         if (icons != null) foreach (var t in icons) if (t) { t.Release(); Destroy(t); }
     }

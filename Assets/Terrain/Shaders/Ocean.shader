@@ -25,11 +25,14 @@ Shader "Custom/Ocean"
             #include "Atmosphere.hlsl"
             #include "SeaFoam.hlsl"
 
-            #define WAVES 28
             #define BIG_WAVES 12
-            float4 _Waves[WAVES];       // kx, kz, height, speed
+            float4 _Waves[BIG_WAVES];   // the biggest waves, one by one: kx, kz, height, speed
             float _WaveTime, _Roughness;
-            TEXTURE2D(_Ripples);        // small ripples that repeat, made by RiverRenderer: rg = slope
+            // All smaller waves, made with an FFT by Ocean.cs (OceanWaves.compute). Two sizes that repeat every 64 m and 8 m.
+            // Disp: sideways x, up, sideways z, foam that stays. Slopes: slope x, slope z, slope x² + slope z², crest.
+            TEXTURE2D(_OceanDisp0); TEXTURE2D(_OceanSlopes0); TEXTURE2D(_OceanSlopes1);
+            #define TILE0 64.0
+            #define TILE1 8.0
 
             struct Varyings
             {
@@ -58,6 +61,11 @@ Shader "Custom/Ocean"
                     p.y += h * s;
                     p.xz += w.xy / k * (h * c * 0.8);                      // sharpens wave tops
                 }
+                // The smaller waves, only as far as the mesh can show them
+                float lod = log2(spacing / (TILE0 / 256));
+                if (lod < 7) p += SAMPLE_TEXTURE2D_LOD(_OceanDisp0, sampler_LinearRepeat, xz / TILE0, lod).xyz * (calm * saturate(7 - lod));
+                // Bow waves of ships and rings from blasts
+                p.y += FoamWaveHeight(xz) * saturate(3 - spacing / 4);
                 Varyings o;
                 o.flat = xz;
                 o.positionWS = p;
@@ -80,7 +88,7 @@ Shader "Custom/Ocean"
                 // Wave slopes. Waves smaller than a pixel become roughness instead of sparkle.
                 float2 slope = 0;
                 float hidden = 0.0015, crest = 0;
-                for (int w = 0; w < WAVES; w++)
+                for (int w = 0; w < BIG_WAVES; w++)
                 {
                     float4 v = _Waves[w];
                     float k = length(v.xy), a = v.z * _Roughness * calm;
@@ -92,21 +100,18 @@ Shader "Custom/Ocean"
                     hidden += 0.5 * a * a * k * k * (1 - fade * fade);
                 }
 
-                // Ripples close by, drifting with the wind; further away they become roughness too
-                float2 wind = normalize(_Waves[0].xy + 1e-5);
-                float ripple = (0.04 + 0.08 * saturate(_Roughness)) * calm, keep = saturate(1.6 - pixel * 6.4);
-                [branch] if (keep > 0)
-                {
-                    // 3.1 m and 1.3 m, sized to fit whole times into 4096 m (also turned), so nothing jumps when the origin moves
-                    const float big = 4096.0 / 1321, small = 4096.0 / 3150;
-                    float2 q1 = (xz - wind * (_WaveTime * 0.5)) / big;
-                    float2 s1 = SAMPLE_TEXTURE2D_GRAD(_Ripples, sampler_LinearRepeat, q1, gx / big, gy / big).rg * 2 - 1;
-                    float2x2 turn = float2x2(0.8, -0.6, 0.6, 0.8);
-                    float2 q2 = (mul(turn, xz) + wind * (_WaveTime * 0.3)) / small;
-                    float2 s2 = SAMPLE_TEXTURE2D_GRAD(_Ripples, sampler_LinearRepeat, q2, mul(turn, gx) / small, mul(turn, gy) / small).rg * 2 - 1;
-                    slope += (s1 * 0.6 + mul(s2, turn) * 0.4) * (ripple * keep);
-                }
-                hidden += 0.5 * ripple * ripple * 0.25 * (1 - keep * keep);
+                // The smaller waves from the FFT. The blurred texture far away still knows how rough the water is: the
+                // average of slope² minus the square of the average slope.
+                float4 f0 = SAMPLE_TEXTURE2D_GRAD(_OceanSlopes0, sampler_LinearRepeat, xz / TILE0, gx / TILE0, gy / TILE0);
+                float4 f1 = SAMPLE_TEXTURE2D_GRAD(_OceanSlopes1, sampler_LinearRepeat, xz / TILE1, gx / TILE1, gy / TILE1);
+                float stays = SAMPLE_TEXTURE2D_GRAD(_OceanDisp0, sampler_LinearRepeat, xz / TILE0, gx / TILE0, gy / TILE0).w;
+                slope += (f0.xy + f1.xy) * calm;
+                hidden += (max(f0.z - dot(f0.xy, f0.xy), 0) + max(f1.z - dot(f1.xy, f1.xy), 0)) * calm * calm;
+                crest += (f0.w + f1.w * 0.5) * calm;
+                // Bow waves and blast rings
+                float3 lift = FoamWave(xz);
+                slope += lift.yz;
+                crest += lift.x * 0.05;
                 float stir = marks.g * 0.0025;        // stirred-up water is rougher; it changes the reflection of the sky, not the sun's
 
                 float3 n = normalize(float3(-slope.x, 1, -slope.y));
@@ -146,7 +151,7 @@ Shader "Custom/Ocean"
 
                 // Foam: white caps on steep waves in a strong wind, a band along the shore, and what ships and blasts leave
                 float noise = DetailNoise(xz + _WaveTime * 0.4, 4) * 0.5 + DetailNoise(xz - _WaveTime * 0.3, 1) * 0.5 * saturate(1 - dist / 500);
-                float caps = smoothstep(0.13, 0.30, crest + noise * 0.05) * saturate(1 - dist / 5000);
+                float caps = smoothstep(0.13, 0.30, crest + noise * 0.05 + stays * 0.12) * saturate(1 - dist / 5000);
                 float lap = sin(depth * 2.2 + _WaveTime * 1.1 + noise * 2) * 0.5 + 0.5;
                 float shore = (1 - smoothstep(0.2, 2.2, depth + noise * 0.6)) * (0.45 + 0.4 * lap) * saturate(1 - dist / 12000);
                 float foam = FoamLace(xz, max(max(caps, shore), marks.r), pixel) * 0.95;

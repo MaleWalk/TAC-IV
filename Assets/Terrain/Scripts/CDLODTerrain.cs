@@ -102,6 +102,7 @@ public class CDLODTerrain : MonoBehaviour
         yield return Streamer.Finish();
         yield return BuildClimate();
         Ground.Begin();
+        Publish(cam.transform.position);     // towns run before the terrain, so they need these in the first frame
         prepared = true;
     }
 
@@ -142,11 +143,28 @@ public class CDLODTerrain : MonoBehaviour
         return Ground.Water(p.x, p.z, settings.seaLevel);
     }
 
+    // River current here in metres a second (Unity x, z). Zero on the sea and on land.
+    public Vector2 Current(Vector3 world)
+    {
+        double3 p = origin.ToMap(world);
+        float2 f = Rivers.Current(p.x, p.z);
+        return new Vector2(f.x, f.y);
+    }
+
     // Ground or water, whichever is higher.
     public float SurfaceHeight(Vector3 world)
     {
         double3 p = origin.ToMap(world);
         return Ground.Surface(p.x, p.y, p.z, settings);
+    }
+
+    // Values the ground, towns, trees and grass shaders share
+    void Publish(Vector3 c)
+    {
+        Shader.SetGlobalVector("_Beach", settings.map == 1 ? new Vector4(0.7f, 2.2f) : new Vector4(2f, 7f));
+        Shader.SetGlobalTexture("_ClimateMap", climate);
+        Shader.SetGlobalVector("_TerrainOrigin", new Vector4(origin.X, origin.Z, 0, 0));
+        Shader.SetGlobalVector("_TerrainCam", new Vector4(c.x, camHeight, c.z, firstRange));
     }
 
     void LateUpdate()
@@ -158,10 +176,7 @@ public class CDLODTerrain : MonoBehaviour
         double3 map = origin.ToMap(c);
         camHeight = Mathf.Max(0f, c.y - Ground.Around(map.x, map.y, map.z, 400, settings));
         Streamer.Tick(map.x, map.z, camHeight, tileRadius);
-        Shader.SetGlobalVector("_Beach", settings.map == 1 ? new Vector4(0.7f, 2.2f) : new Vector4(2f, 7f));
-        Shader.SetGlobalTexture("_ClimateMap", climate);
-        Shader.SetGlobalVector("_TerrainOrigin", new Vector4(origin.X, origin.Z, 0, 0));
-        Shader.SetGlobalVector("_TerrainCam", new Vector4(c.x, camHeight, c.z, firstRange));
+        Publish(c);
 
         GeometryUtility.CalculateFrustumPlanes(cam, planes);
         NodeCount = 0;

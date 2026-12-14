@@ -158,6 +158,30 @@ public static class Rivers
         return best;
     }
 
+    // How fast the water flows here, in metres a second (map x, z). Zero outside rivers. The same speed the river shader
+    // moves its ripples and foam at.
+    public static float2 Current(double x, double z)
+    {
+        ref RiverData r = ref shared.Data;
+        if (r.ready == 0) return 0;
+        int gx = (int)math.floor(x / Square), gz = (int)math.floor(z / Square);
+        if (gx < 0 || gz < 0 || gx >= Grid || gz >= Grid) return 0;
+        int from = r.start[gz * Grid + gx], to = r.start[gz * Grid + gx + 1];
+        var p = new double2(x, z);
+        float best = 0f;
+        float2 flow = 0;
+        for (int i = from; i < to; i++)
+        {
+            RiverSeg s = r.segs[r.list[i]];
+            float d = DistanceTo(p, s, out float t), e = d - math.lerp(s.halfA, s.halfB, t);
+            if (e >= best) continue;
+            best = e;
+            float len = math.max(math.length(s.b - s.a), 1e-3f), slope = math.max(s.levelA - s.levelB, 0f) / len;
+            flow = (s.b - s.a) / len * (0.7f + 2.6f * math.saturate(slope * 14f)) * math.saturate(-e / 3f);
+        }
+        return flow;
+    }
+
     // --- Building ---
 
     [BurstCompile(CompileSynchronously = true)]

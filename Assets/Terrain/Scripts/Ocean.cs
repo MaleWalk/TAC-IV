@@ -1,8 +1,11 @@
 using Unity.Mathematics;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 
 // Endless sea that follows the camera. Wave sizes fit exactly into 4096 m, so waves don't jump when the origin moves.
-// Ships can call WaveHeight to float on the same big waves the shader draws.
+// The 12 biggest waves are added up one by one, so ships can call WaveHeight to float on the same waves the shader draws.
+// All smaller waves (from 26 m down to 7 cm) come from an FFT on the GPU (OceanWaves.compute), into two textures that
+// repeat every 64 m and every 8 m.
 [DefaultExecutionOrder(105)]
 public class Ocean : MonoBehaviour
 {
@@ -19,8 +22,23 @@ public class Ocean : MonoBehaviour
     public static Ocean Instance { get; private set; }
 
     readonly Vector4[] waves = new Vector4[Waves];     // kx, kz, height, speed
+    readonly Vector4[] big = new Vector4[BigWaves];
     Mesh mesh;
     float seaLevel;
+    double2 foamDrift;
+
+    // The FFT waves: two sizes. Smallest and biggest wave in each, how strong, how far tops lean over.
+    const int Size = 256;
+    static readonly float[] Tile = { 4096f / 64, 4096f / 512 }, Shortest = { 1f, 0.07f }, Longest = { 26f, 1f }, Choppy = { 0.8f, 0.6f };
+    [Tooltip("How rough the small waves are.")]
+    public float smallWaves = 4e-4f;
+    ComputeShader fft;
+    int kInit, kAnimate, kRows, kCols, kAssemble;
+    readonly RenderTexture[] h0 = new RenderTexture[2], buf0 = new RenderTexture[2], buf1 = new RenderTexture[2],
+        disp = new RenderTexture[2], slopes = new RenderTexture[2];
+    float builtWind = float.NaN, builtSmall;
+
+    public RenderTexture DetailSlopes(int i) => slopes[i];       // for tests
 
     void Awake() => Instance = this;
 
@@ -30,9 +48,92 @@ public class Ocean : MonoBehaviour
         if (!SeaFoam.Instance) gameObject.AddComponent<SeaFoam>();
         MakeWaves();
         mesh = BuildDisc();
+        MakeFFT();
     }
 
-    void OnDestroy() { if (mesh) Destroy(mesh); }
+    void OnDestroy()
+    {
+        if (mesh) Destroy(mesh);
+        foreach (var set in new[] { h0, buf0, buf1, disp, slopes })
+            for (int i = 0; i < set.Length; i++) if (set[i]) { set[i].Release(); Destroy(set[i]); }
+    }
+
+    static RenderTexture Target(string name, GraphicsFormat format, bool mips)
+    {
+        var t = new RenderTexture(Size, Size, 0, format, mips ? 0 : 1)
+        {
+            name = name, enableRandomWrite = true, useMipMap = mips, autoGenerateMips = false,
+            wrapMode = TextureWrapMode.Repeat, filterMode = mips ? FilterMode.Trilinear : FilterMode.Point, anisoLevel = mips ? 4 : 0
+        };
+        t.Create();
+        return t;
+    }
+
+    void MakeFFT()
+    {
+        fft = SystemInfo.supportsComputeShaders ? Resources.Load<ComputeShader>("OceanWaves") : null;
+        var black = Texture2D.blackTexture;
+        material.SetTexture("_OceanDisp0", black);
+        material.SetTexture("_OceanSlopes0", black);
+        material.SetTexture("_OceanSlopes1", black);
+        if (!fft) return;
+        kInit = fft.FindKernel("Init"); kAnimate = fft.FindKernel("Animate"); kRows = fft.FindKernel("Rows");
+        kCols = fft.FindKernel("Cols"); kAssemble = fft.FindKernel("Assemble");
+        for (int c = 0; c < 2; c++)
+        {
+            h0[c] = Target("Ocean start " + c, GraphicsFormat.R32G32B32A32_SFloat, false);
+            buf0[c] = Target("Ocean FFT a " + c, GraphicsFormat.R32G32B32A32_SFloat, false);
+            buf1[c] = Target("Ocean FFT b " + c, GraphicsFormat.R32G32B32A32_SFloat, false);
+            disp[c] = Target("Ocean push " + c, GraphicsFormat.R16G16B16A16_SFloat, true);
+            slopes[c] = Target("Ocean slopes " + c, GraphicsFormat.R16G16B16A16_SFloat, true);
+        }
+        material.SetTexture("_OceanDisp0", disp[0]);
+        material.SetTexture("_OceanSlopes0", slopes[0]);
+        material.SetTexture("_OceanSlopes1", slopes[1]);
+    }
+
+    void Cascade(int c)
+    {
+        fft.SetVector("_Cascade", new Vector4(Tile[c], Shortest[c], Longest[c], 17 + c * 101));
+        fft.SetFloat("_Taper", c == 0 ? 25f : 0f);
+    }
+
+    void StepFFT()
+    {
+        if (!fft) return;
+        float a = windDirection * Mathf.Deg2Rad;
+        fft.SetVector("_Wind", new Vector4(Mathf.Sin(a), Mathf.Cos(a), smallWaves, 1f));
+        bool fresh = windDirection != builtWind || smallWaves != builtSmall;
+        builtWind = windDirection; builtSmall = smallWaves;
+        float fade = Mathf.Exp(-Time.deltaTime / 2.5f);
+        for (int c = 0; c < 2; c++)
+        {
+            Cascade(c);
+            if (fresh)
+            {
+                fft.SetTexture(kInit, "_H0", h0[c]);
+                fft.Dispatch(kInit, Size / 8, Size / 8, 1);
+            }
+            fft.SetVector("_Frame", new Vector4(Time.time, roughness, fade, Choppy[c]));
+            fft.SetTexture(kAnimate, "_H0", h0[c]);
+            fft.SetTexture(kAnimate, "_Buf0", buf0[c]);
+            fft.SetTexture(kAnimate, "_Buf1", buf1[c]);
+            fft.Dispatch(kAnimate, Size / 8, Size / 8, 1);
+            foreach (int k in new[] { kRows, kCols })
+            {
+                fft.SetTexture(k, "_Buf0", buf0[c]);
+                fft.SetTexture(k, "_Buf1", buf1[c]);
+                fft.Dispatch(k, Size, 1, 1);
+            }
+            fft.SetTexture(kAssemble, "_Buf0", buf0[c]);
+            fft.SetTexture(kAssemble, "_Buf1", buf1[c]);
+            fft.SetTexture(kAssemble, "_Displace", disp[c]);
+            fft.SetTexture(kAssemble, "_Slopes", slopes[c]);
+            fft.Dispatch(kAssemble, Size / 8, Size / 8, 1);
+            if (c == 0) disp[c].GenerateMips();
+            slopes[c].GenerateMips();
+        }
+    }
 
     void MakeWaves()
     {
@@ -66,7 +167,14 @@ public class Ocean : MonoBehaviour
     void LateUpdate()
     {
         Vector3 c = cam.transform.position;
-        material.SetVectorArray("_Waves", waves);
+        StepFFT();
+        // Sea foam drifts with the wind, a few percent of its speed. Kept under 4096 m: the lace fits that many times.
+        float a = windDirection * Mathf.Deg2Rad;
+        foamDrift = math.fmod(foamDrift + new double2(Mathf.Sin(a), Mathf.Cos(a)) * (Time.deltaTime * (0.15 + 0.25 * roughness)), 4096.0 / 0.6 * 3);
+        double2 d1 = math.fmod(foamDrift, 4096.0), d2 = math.fmod(foamDrift * 0.6, 4096.0);
+        Shader.SetGlobalVector("_FoamDrift", new Vector4((float)d1.x, (float)d1.y, (float)d2.x, (float)d2.y));
+        System.Array.Copy(waves, big, BigWaves);
+        material.SetVectorArray("_Waves", big);
         material.SetFloat("_WaveTime", Time.time);
         material.SetFloat("_Roughness", roughness);
         var rp = new RenderParams(material)

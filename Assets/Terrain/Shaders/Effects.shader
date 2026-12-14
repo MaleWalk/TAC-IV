@@ -57,16 +57,26 @@ Shader "Custom/Effects"
             half4 Frag(Varyings i) : SV_Target
             {
                 float a;
-                if (i.info.y < 0) a = saturate(1 - abs(i.uv.x));
+                float3 cam = GetCameraPositionWS(), toCam = normalize(cam - i.positionWS);
+                float lit = 0.35;
+                if (i.info.y < 0) a = pow(saturate(1 - abs(i.uv.x)), 1.5) * smoothstep(1, 0.3, abs(i.uv.y));      // a streak, thin and soft at both ends
                 else
                 {
+                    // A lumpy ball: a big and a small wobble make a crisp, billowing edge
                     float r = length(i.uv);
-                    float n = sin(i.uv.x * 5 + i.info.y * 40) * sin(i.uv.y * 6 + i.info.y * 70) * 0.18;
-                    a = smoothstep(1, 0.25, r + n);
+                    float n = sin(i.uv.x * 5 + i.info.y * 40) * sin(i.uv.y * 6 + i.info.y * 70) * 0.16
+                            + sin(i.uv.x * 13 + i.info.y * 90) * sin(i.uv.y * 11 + i.info.y * 50) * 0.07;
+                    a = smoothstep(1, 0.5, r + n);
+                    // Lit like a ball: the side towards the sun is brighter, so up close it has shape. Turned as the quad was.
+                    float s = sin(i.info.y * 6.28), k = cos(i.info.y * 6.28);
+                    float2 q = float2(i.uv.x * k - i.uv.y * s, i.uv.x * s + i.uv.y * k);
+                    float3 n3 = normalize((UNITY_MATRIX_V[0].xyz * q.x + UNITY_MATRIX_V[1].xyz * q.y) * 0.9 + toCam * sqrt(saturate(1 - r * r) + 0.05));
+                    float wrap = saturate(dot(n3, _SunDirection.xyz) * 0.6 + 0.4);
+                    float through = pow(saturate(dot(-toCam, _SunDirection.xyz)), 6) * saturate(1.2 - a);     // thin edges glow against the sun
+                    lit = 0.12 + 0.46 * wrap + 0.5 * through;
                 }
                 a *= i.color.a * saturate((i.positionWS.y - i.floor.x) / i.floor.y);
-                float3 cam = GetCameraPositionWS();
-                float3 c = i.color.rgb * lerp(_AmbientTop.rgb + _SunColor.rgb * 0.35 + _Wetness.z * 0.5, 1, saturate(i.info.x));
+                float3 c = i.color.rgb * lerp(_AmbientTop.rgb + _SunColor.rgb * lit + _Wetness.z * 0.5, 1, saturate(i.info.x));
                 float fog = FogAmount(i.positionWS, cam);
                 a *= (1 - fog) * ShowsPastClouds(i.positionWS, cam, i.positionCS.xy / _ScaledScreenParams.xy);
                 return half4(c * a, a * (1 - saturate(i.info.x) * 0.9));

@@ -4,8 +4,13 @@ using UnityEngine.InputSystem;
 
 // Ship that rides the ocean waves, can sail up deep rivers, and runs aground in shallow water.
 // W/S = throttle (stays where you leave it), A/D = rudder (arrows work too), X = stop engines.
-public class Ship : Vehicle
+public class Ship : Vehicle, IWakeMaker
 {
+    float IWakeMaker.Length => length;
+    float IWakeMaker.Width => width;
+    void OnEnable() { if (!SeaFoam.Boats.Contains(this)) SeaFoam.Boats.Add(this); }
+    void OnDisable() => SeaFoam.Boats.Remove(this);
+
     [Header("Ship")]
     public float length = 110f, width = 14f;
     public float draught = 4.5f;            // how deep the hull sits, metres

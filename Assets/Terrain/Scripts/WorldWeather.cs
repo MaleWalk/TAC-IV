@@ -287,8 +287,7 @@ public class WorldWeather : MonoBehaviour
         Vector3 velocity = Wind * (snow ? 0.5f : 0.35f) + Vector3.down * (snow ? 1.6f : 9f);
         fallen = math.frac((fallen + (float3)velocity * dt) / 32f) * 32f;
         if (amount < 0.02f) return;
-        var select = VehicleSelect.Instance;
-        Vector3 mine = select && select.Current ? select.Current.Velocity : Vector3.zero;
+        Vector3 mine = WorldHooks.PlayerVelocity != null ? WorldHooks.PlayerVelocity() : Vector3.zero;
         Vector3 streak = Vector3.ClampMagnitude((velocity - mine) * (snow ? 0.012f : 0.035f), 2.5f);
         if (streak.sqrMagnitude < 1e-4f) streak = Vector3.down * 0.02f;
         rainMaterial.SetVector("_Fallen", (Vector3)fallen);

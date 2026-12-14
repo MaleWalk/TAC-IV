@@ -182,7 +182,16 @@ Shader "Custom/River"
                 float share = min(0.012 + steep * steep * 0.24 + falls * 0.22 + shallow * (0.03 + 0.18 * steep), 0.6);
                 float foam = saturate(0.5 + ((w.z - 0.768) / spread - log((1 - share) / share) / 1.7) * 0.9) * 0.9;
                 float2 marks = FoamMarks(i.positionWS.xz);                 // wakes of ships and splashes
-                foam = max(foam, FoamLace(i.positionWS.xz, marks.r, max(length(dx), length(dy))) * 0.9);
+                [branch] if (marks.r > 0.004)
+                {
+                    // The lace of the marks flows downstream like the river's own foam: two copies take turns, so it never stretches
+                    float2 down = float2(-side.y, side.x);
+                    float fast = (0.7 + 2.6 * saturate(i.flow.z * 14)) / 0.28, t = _RiverRules.y;
+                    float pa = frac(t * 0.28), pb = frac(t * 0.28 + 0.5), wb = abs(pa * 2 - 1), px = max(length(dx), length(dy));
+                    float lace = FoamLaceAt(i.positionWS.xz, (down * fast * (pa - 0.5)).xyxy, marks.r, px) * (1 - wb)
+                               + FoamLaceAt(i.positionWS.xz + float2(37.3, 11.7), (down * fast * (pb - 0.5)).xyxy, marks.r, px) * wb;
+                    foam = max(foam, lace * 0.9);
+                }
                 float shade = CloudShadow(i.positionWS) * NearShadow(i.positionWS) * HillShadow(i.positionWS, 1);
                 float past = abs(i.flow.x) - i.more.x;               // never over dry land
                 show *= saturate(1.4 - past);

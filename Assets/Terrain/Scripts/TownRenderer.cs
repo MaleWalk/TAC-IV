@@ -380,8 +380,8 @@ public class TownRenderer : MonoBehaviour
         int found = 0;
         if (on)
         {
-            var select = VehicleSelect.Instance;
-            float3 me = (float3)(select && select.Current ? select.Current.transform.position : c) - (float3)shift;
+            var player = WorldHooks.Player?.Invoke();
+            float3 me = (float3)(player ? player.position : c) - (float3)shift;
             for (int i = 0; i < nearLamps.Length; i++)
             {
                 float far = math.distancesq(nearLamps[i].pos, me);
